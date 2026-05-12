@@ -4,6 +4,8 @@ import os
 from dataclasses import dataclass
 from pathlib import Path
 
+from dotenv import load_dotenv
+
 
 @dataclass(frozen=True)
 class Settings:
@@ -20,6 +22,7 @@ class Settings:
 
     @classmethod
     def from_env(cls) -> "Settings":
+        load_dotenv(dotenv_path=Path(".env"), override=False)
         data_dir = Path(os.getenv("LOL_AGENT_DATA_DIR", "data"))
         return cls(
             data_dir=data_dir,
