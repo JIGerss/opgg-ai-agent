@@ -5,6 +5,7 @@ from typing import Any
 from config import Settings
 from ingestion.pipeline import RefreshPipeline
 from rag.answerer import Answerer
+from rag.llm import OpenAICompatibleChatGenerator
 from retrieval.hybrid import HybridRetriever
 from storage.sqlite_store import SQLiteStore, snapshot_metadata
 from storage.vector_index import LocalVectorIndex
@@ -22,7 +23,7 @@ class LolTools:
         self.vector_index = vector_index or LocalVectorIndex(self.settings.vector_index_path)
         self.store.initialize()
         self.retriever = HybridRetriever(self.store, self.vector_index)
-        self.answerer = Answerer(self.retriever)
+        self.answerer = Answerer(self.retriever, generator=self._build_generator())
 
     def refresh_data(self, source: str = "all") -> dict[str, Any]:
         pipeline = RefreshPipeline(self.settings, self.store, self.vector_index)
@@ -66,6 +67,15 @@ class LolTools:
 
     def search_lol_knowledge(self, query: str, filters: dict[str, str] | None = None) -> dict[str, Any]:
         return {"query": query, "filters": filters or {}, "chunks": self.retriever.search(query, filters=filters)}
+
+    def _build_generator(self) -> OpenAICompatibleChatGenerator | None:
+        if not self.settings.openai_api_key or not self.settings.openai_model:
+            return None
+        return OpenAICompatibleChatGenerator(
+            api_key=self.settings.openai_api_key,
+            model=self.settings.openai_model,
+            base_url=self.settings.openai_base_url,
+        )
 
 
 def _not_found(kind: str, **kwargs: Any) -> dict[str, Any]:

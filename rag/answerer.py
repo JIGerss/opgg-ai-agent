@@ -4,31 +4,47 @@ from typing import Any
 
 from retrieval.hybrid import HybridRetriever
 
+from .llm import AnswerGenerator
+
 
 class Answerer:
-    def __init__(self, retriever: HybridRetriever) -> None:
+    def __init__(self, retriever: HybridRetriever, generator: AnswerGenerator | None = None) -> None:
         self.retriever = retriever
+        self.generator = generator
 
     def ask(self, question: str) -> dict[str, Any]:
         structured = self.retriever.answer_structured(question)
         if structured:
+            fallback_answer = _summarize_structured(structured)
             return {
-                "answer": _summarize_structured(structured),
+                "answer": self._generate(question, structured, fallback_answer),
                 "data": structured,
                 "patch": structured.get("patch"),
                 "source": structured.get("source"),
                 "freshness": structured.get("freshness"),
+                "generation": self._generation_metadata(),
             }
 
         chunks = self.retriever.search(question)
         metadata = _metadata_from_chunks(chunks) or self.retriever.latest_metadata() or {}
+        context = {"chunks": chunks}
+        fallback_answer = _summarize_chunks(question, chunks)
         return {
-            "answer": _summarize_chunks(question, chunks),
-            "data": {"chunks": chunks},
+            "answer": self._generate(question, context, fallback_answer),
+            "data": context,
             "patch": metadata.get("patch"),
             "source": metadata.get("source"),
             "freshness": metadata.get("freshness"),
+            "generation": self._generation_metadata(),
         }
+
+    def _generate(self, question: str, context: dict[str, Any], fallback_answer: str) -> str:
+        if not self.generator:
+            return fallback_answer
+        return self.generator.generate(question=question, context=context, fallback_answer=fallback_answer)
+
+    def _generation_metadata(self) -> dict[str, Any]:
+        return {"used": self.generator is not None, "provider": "openai-compatible" if self.generator else None}
 
 
 def _summarize_structured(data: dict[str, Any]) -> str:

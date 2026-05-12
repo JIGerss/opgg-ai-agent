@@ -18,7 +18,11 @@ Optional environment variables:
 - `OPGG_CHAMPION_ROLES`: comma-separated manual refresh targets, for example `Ahri:mid,Aatrox:top`.
 - `OPGG_TIER`: default `emerald_plus`.
 - `OPGG_REGION`: default `global`.
-- `OPENAI_BASE_URL`, `OPENAI_MODEL`, `OPENAI_API_KEY`: reserved for later OpenAI-compatible generation.
+- `OPENAI_API_KEY`: enables model-generated wording for `ask_lol_meta`.
+- `OPENAI_MODEL`: required with `OPENAI_API_KEY`, for example an OpenAI model or compatible provider model name.
+- `OPENAI_BASE_URL`: optional OpenAI-compatible API base URL. Defaults to `https://api.openai.com/v1`. A full `/chat/completions` endpoint also works.
+
+The project automatically loads `.env` from the project root. Real process environment variables take precedence over values in `.env`.
 
 ## Run
 
@@ -38,3 +42,5 @@ The default transport is stdio through the MCP Python SDK.
 - `search_lol_knowledge(query, filters?)`
 
 All successful answers include `patch`, `source`, `tier`, `region`, and `freshness` when a local snapshot is available.
+
+`ask_lol_meta` uses structured data first. When `OPENAI_API_KEY` and `OPENAI_MODEL` are configured, it sends the local context to an OpenAI-compatible `/chat/completions` endpoint for more natural wording. If the provider call fails, it returns the deterministic local fallback answer.

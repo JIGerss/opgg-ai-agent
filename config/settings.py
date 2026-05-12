@@ -4,7 +4,7 @@ import os
 from dataclasses import dataclass
 from pathlib import Path
 
-from dotenv import load_dotenv
+from dotenv import dotenv_values
 
 
 @dataclass(frozen=True)
@@ -22,17 +22,22 @@ class Settings:
 
     @classmethod
     def from_env(cls) -> "Settings":
-        load_dotenv(dotenv_path=Path(".env"), override=False)
-        data_dir = Path(os.getenv("LOL_AGENT_DATA_DIR", "data"))
+        config = _merged_env(Path(".env"))
+        data_dir = Path(config.get("LOL_AGENT_DATA_DIR") or "data")
         return cls(
             data_dir=data_dir,
-            sqlite_path=Path(os.getenv("LOL_AGENT_SQLITE_PATH", str(data_dir / "lol_meta.db"))),
-            vector_index_path=Path(os.getenv("LOL_AGENT_VECTOR_INDEX_PATH", str(data_dir / "vector_index.json"))),
-            riot_api_key=os.getenv("RIOT_API_KEY"),
-            opgg_url_template=os.getenv("OPGG_URL_TEMPLATE", cls.opgg_url_template),
-            opgg_tier=os.getenv("OPGG_TIER", cls.opgg_tier),
-            opgg_region=os.getenv("OPGG_REGION", cls.opgg_region),
-            openai_api_key=os.getenv("OPENAI_API_KEY"),
-            openai_base_url=os.getenv("OPENAI_BASE_URL"),
-            openai_model=os.getenv("OPENAI_MODEL"),
+            sqlite_path=Path(config.get("LOL_AGENT_SQLITE_PATH") or str(data_dir / "lol_meta.db")),
+            vector_index_path=Path(config.get("LOL_AGENT_VECTOR_INDEX_PATH") or str(data_dir / "vector_index.json")),
+            riot_api_key=config.get("RIOT_API_KEY"),
+            opgg_url_template=config.get("OPGG_URL_TEMPLATE") or cls.opgg_url_template,
+            opgg_tier=config.get("OPGG_TIER") or cls.opgg_tier,
+            opgg_region=config.get("OPGG_REGION") or cls.opgg_region,
+            openai_api_key=config.get("OPENAI_API_KEY"),
+            openai_base_url=config.get("OPENAI_BASE_URL"),
+            openai_model=config.get("OPENAI_MODEL"),
         )
+
+
+def _merged_env(dotenv_path: Path) -> dict[str, str]:
+    dotenv_config = {key: value for key, value in dotenv_values(dotenv_path).items() if value is not None}
+    return {**dotenv_config, **os.environ}
