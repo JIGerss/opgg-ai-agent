@@ -1,0 +1,155 @@
+from __future__ import annotations
+
+import json
+import shlex
+import sys
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any, TextIO
+
+from config import Settings
+from mcp_server.tools import LolTools
+
+
+HELP_TEXT = """Commands:
+  <question>                              Ask a natural-language LoL meta question
+  /refresh [riot|opgg|all]                Refresh local data
+  /stats <champion> [role] [patch]        Show champion stats
+  /build <champion> <role> [patch]        Show build, runes, and skills
+  /matchup <champion> <opponent> <role> [patch]
+  /search <query>                         Search local knowledge chunks
+  /help                                   Show this help
+  /exit                                   Quit
+"""
+
+
+@dataclass(frozen=True)
+class ParsedInput:
+    command: str
+    args: list[str]
+
+
+def parse_line(line: str) -> ParsedInput:
+    stripped = line.strip()
+    if not stripped:
+        return ParsedInput("empty", [])
+    if not stripped.startswith("/"):
+        return ParsedInput("chat", [stripped])
+    parts = shlex.split(stripped)
+    if not parts:
+        return ParsedInput("empty", [])
+    return ParsedInput(parts[0][1:].lower(), parts[1:])
+
+
+def handle_line(line: str, tools: LolTools, output: TextIO = sys.stdout) -> bool:
+    parsed = parse_line(line)
+    command = parsed.command
+    args = parsed.args
+
+    if command == "empty":
+        return True
+    if command == "exit":
+        output.write("Bye.\n")
+        return False
+    if command == "help":
+        output.write(HELP_TEXT)
+        return True
+    if command == "chat":
+        _print_result(tools.ask_lol_meta(args[0]), output)
+        return True
+    if command == "refresh":
+        _print_result(tools.refresh_data(source=args[0] if args else "all"), output)
+        return True
+    if command == "stats":
+        if len(args) < 1:
+            output.write("Usage: /stats <champion> [role] [patch]\n")
+            return True
+        _print_result(tools.get_champion_stats(args[0], role=_optional(args, 1), patch=_optional(args, 2)), output)
+        return True
+    if command == "build":
+        if len(args) < 2:
+            output.write("Usage: /build <champion> <role> [patch]\n")
+            return True
+        _print_result(tools.get_build_recommendation(args[0], args[1], patch=_optional(args, 2)), output)
+        return True
+    if command == "matchup":
+        if len(args) < 3:
+            output.write("Usage: /matchup <champion> <opponent> <role> [patch]\n")
+            return True
+        _print_result(tools.get_matchup(args[0], args[1], args[2], patch=_optional(args, 3)), output)
+        return True
+    if command == "search":
+        if not args:
+            output.write("Usage: /search <query>\n")
+            return True
+        _print_result(tools.search_lol_knowledge(" ".join(args)), output)
+        return True
+
+    output.write(f"Unknown command: /{command}\n")
+    output.write(HELP_TEXT)
+    return True
+
+
+def run_repl(tools: LolTools | None = None, input_stream: TextIO = sys.stdin, output: TextIO = sys.stdout) -> None:
+    tools = tools or LolTools()
+    _print_startup(tools.settings, output)
+    output.write(HELP_TEXT)
+    while True:
+        output.write("> ")
+        output.flush()
+        line = input_stream.readline()
+        if not line:
+            output.write("\n")
+            break
+        try:
+            if not handle_line(line, tools, output):
+                break
+        except KeyboardInterrupt:
+            output.write("\nBye.\n")
+            break
+        except Exception as exc:  # noqa: BLE001 - REPL should not crash on one failed command.
+            output.write(f"Error: {exc}\n")
+
+
+def main() -> None:
+    run_repl()
+
+
+def _optional(args: list[str], index: int) -> str | None:
+    return args[index] if len(args) > index else None
+
+
+def _print_startup(settings: Settings, output: TextIO) -> None:
+    generation = "enabled" if settings.openai_api_key and settings.openai_model else "disabled"
+    output.write("OPGG AI Agent TUI\n")
+    output.write(f"data={Path(settings.sqlite_path)}\n")
+    output.write(f"openai-compatible-generation={generation}\n")
+
+
+def _print_result(result: dict[str, Any], output: TextIO) -> None:
+    if "answer" in result:
+        output.write(f"{result['answer']}\n")
+    if result.get("error"):
+        output.write(f"{result['error']}: {result.get('message', '')}\n")
+
+    metadata = _metadata_line(result)
+    if metadata:
+        output.write(f"{metadata}\n")
+
+    data = result.get("data") if "answer" in result else result
+    if data is not None:
+        output.write(json.dumps(data, ensure_ascii=False, indent=2, sort_keys=True))
+        output.write("\n")
+
+
+def _metadata_line(result: dict[str, Any]) -> str:
+    parts = []
+    for key in ("patch", "source", "freshness"):
+        value = result.get(key)
+        if value:
+            parts.append(f"{key}={value}")
+    return " ".join(parts)
+
+
+if __name__ == "__main__":
+    main()

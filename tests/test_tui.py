@@ -1,0 +1,100 @@
+from __future__ import annotations
+
+import io
+
+from ui.tui import ParsedInput, handle_line, parse_line
+
+
+class FakeTools:
+    def __init__(self) -> None:
+        self.calls: list[tuple[str, tuple, dict]] = []
+
+    def ask_lol_meta(self, question: str) -> dict:
+        self.calls.append(("ask_lol_meta", (question,), {}))
+        return {
+            "answer": "Ahri mid has a 51.8% win rate.",
+            "patch": "14.10",
+            "source": "opgg",
+            "freshness": "2026-05-12T07:00:00+00:00",
+            "data": {"champion": "Ahri", "role": "mid"},
+        }
+
+    def refresh_data(self, source: str = "all") -> dict:
+        self.calls.append(("refresh_data", (), {"source": source}))
+        return {"source": source, "riot_champions": 2, "opgg_snapshots": 1, "errors": []}
+
+    def get_champion_stats(self, champion: str, role: str | None = None, patch: str | None = None) -> dict:
+        self.calls.append(("get_champion_stats", (champion,), {"role": role, "patch": patch}))
+        return {"champion": champion, "role": role, "patch": patch or "14.10", "source": "opgg", "freshness": "fresh", "stats": {}}
+
+    def get_build_recommendation(self, champion: str, role: str, patch: str | None = None) -> dict:
+        self.calls.append(("get_build_recommendation", (champion, role), {"patch": patch}))
+        return {"champion": champion, "role": role, "patch": patch or "14.10", "source": "opgg", "freshness": "fresh", "builds": []}
+
+    def get_matchup(self, champion: str, opponent: str, role: str, patch: str | None = None) -> dict:
+        self.calls.append(("get_matchup", (champion, opponent, role), {"patch": patch}))
+        return {"champion": champion, "opponent": opponent, "role": role, "patch": patch or "14.10", "source": "opgg", "freshness": "fresh"}
+
+    def search_lol_knowledge(self, query: str, filters: dict[str, str] | None = None) -> dict:
+        self.calls.append(("search_lol_knowledge", (query,), {"filters": filters}))
+        return {"query": query, "chunks": []}
+
+
+def test_parse_line_recognizes_chat_and_commands():
+    assert parse_line("Ahri mid 胜率怎么样") == ParsedInput("chat", ["Ahri mid 胜率怎么样"])
+    assert parse_line("/stats Ahri mid") == ParsedInput("stats", ["Ahri", "mid"])
+    assert parse_line('/build "Miss Fortune" bot 14.10') == ParsedInput("build", ["Miss Fortune", "bot", "14.10"])
+    assert parse_line("/matchup Aatrox Fiora top") == ParsedInput("matchup", ["Aatrox", "Fiora", "top"])
+    assert parse_line("/refresh opgg") == ParsedInput("refresh", ["opgg"])
+    assert parse_line("/exit") == ParsedInput("exit", [])
+
+
+def test_handle_chat_input_calls_ask_and_prints_metadata():
+    tools = FakeTools()
+    output = io.StringIO()
+
+    keep_running = handle_line("Ahri mid 胜率怎么样", tools, output)
+
+    assert keep_running is True
+    assert tools.calls == [("ask_lol_meta", ("Ahri mid 胜率怎么样",), {})]
+    rendered = output.getvalue()
+    assert "Ahri mid has a 51.8% win rate." in rendered
+    assert "patch=14.10" in rendered
+    assert "source=opgg" in rendered
+    assert "freshness=2026-05-12T07:00:00+00:00" in rendered
+    assert '"champion": "Ahri"' in rendered
+
+
+def test_handle_tool_commands_dispatch_to_lol_tools():
+    tools = FakeTools()
+    output = io.StringIO()
+
+    assert handle_line("/refresh opgg", tools, output) is True
+    assert handle_line("/stats Ahri mid 14.10", tools, output) is True
+    assert handle_line('/build "Miss Fortune" bot', tools, output) is True
+    assert handle_line("/matchup Aatrox Fiora top", tools, output) is True
+    assert handle_line("/search current adc strong", tools, output) is True
+
+    assert tools.calls == [
+        ("refresh_data", (), {"source": "opgg"}),
+        ("get_champion_stats", ("Ahri",), {"role": "mid", "patch": "14.10"}),
+        ("get_build_recommendation", ("Miss Fortune", "bot"), {"patch": None}),
+        ("get_matchup", ("Aatrox", "Fiora", "top"), {"patch": None}),
+        ("search_lol_knowledge", ("current adc strong",), {"filters": None}),
+    ]
+
+
+def test_handle_line_shows_usage_for_unknown_or_incomplete_commands():
+    tools = FakeTools()
+    output = io.StringIO()
+
+    assert handle_line("/build Ahri", tools, output) is True
+    assert handle_line("/unknown", tools, output) is True
+
+    rendered = output.getvalue()
+    assert "Usage: /build <champion> <role> [patch]" in rendered
+    assert "Unknown command: /unknown" in rendered
+
+
+def test_handle_exit_stops_repl():
+    assert handle_line("/exit", FakeTools(), io.StringIO()) is False

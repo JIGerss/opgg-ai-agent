@@ -32,6 +32,23 @@ opgg-ai-agent
 
 The default transport is stdio through the MCP Python SDK.
 
+For the local command-line chat UI:
+
+```powershell
+opgg-ai-agent-tui
+```
+
+TUI commands:
+
+- Ask normally by typing a question, for example `Ahri mid 胜率怎么样`.
+- `/refresh [riot|opgg|all]`
+- `/stats <champion> [role] [patch]`
+- `/build <champion> <role> [patch]`
+- `/matchup <champion> <opponent> <role> [patch]`
+- `/search <query>`
+- `/help`
+- `/exit`
+
 ## Tools
 
 - `refresh_data(source="riot" | "opgg" | "all")`
