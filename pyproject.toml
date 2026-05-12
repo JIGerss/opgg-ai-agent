@@ -1,0 +1,28 @@
+[project]
+name = "opgg-ai-agent"
+version = "0.1.0"
+description = "Local stdio MCP server for League of Legends meta data from Riot/Data Dragon and OP.GG snapshots."
+requires-python = ">=3.11"
+dependencies = [
+    "httpx>=0.27.0",
+    "mcp>=1.12.0",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=8.2.0",
+]
+
+[project.scripts]
+opgg-ai-agent = "mcp_server.server:main"
+
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools]
+packages = ["config", "ingestion", "mcp_server", "rag", "retrieval", "storage"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]

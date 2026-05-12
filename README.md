@@ -1,0 +1,40 @@
+# OPGG AI Agent
+
+Local stdio MCP server for League of Legends meta questions. It stores Riot/Data Dragon static data and OP.GG-style Global Emerald+ snapshots in SQLite, builds local retrieval chunks, and exposes MCP tools for stats, builds, matchups, refreshes, and hybrid search.
+
+## Setup
+
+```powershell
+python -m pip install -e .[dev]
+```
+
+Optional environment variables:
+
+- `RIOT_API_KEY`: reserved for Riot API expansion. Data Dragon endpoints do not require it.
+- `LOL_AGENT_DATA_DIR`: default `data`.
+- `LOL_AGENT_SQLITE_PATH`: default `data/lol_meta.db`.
+- `LOL_AGENT_VECTOR_INDEX_PATH`: default `data/vector_index.json`.
+- `OPGG_URL_TEMPLATE`: default `https://www.op.gg/champions/{champion}/build/{role}`.
+- `OPGG_CHAMPION_ROLES`: comma-separated manual refresh targets, for example `Ahri:mid,Aatrox:top`.
+- `OPGG_TIER`: default `emerald_plus`.
+- `OPGG_REGION`: default `global`.
+- `OPENAI_BASE_URL`, `OPENAI_MODEL`, `OPENAI_API_KEY`: reserved for later OpenAI-compatible generation.
+
+## Run
+
+```powershell
+opgg-ai-agent
+```
+
+The default transport is stdio through the MCP Python SDK.
+
+## Tools
+
+- `refresh_data(source="riot" | "opgg" | "all")`
+- `get_champion_stats(champion, role?, patch?)`
+- `get_build_recommendation(champion, role, patch?)`
+- `get_matchup(champion, opponent, role, patch?)`
+- `ask_lol_meta(question)`
+- `search_lol_knowledge(query, filters?)`
+
+All successful answers include `patch`, `source`, `tier`, `region`, and `freshness` when a local snapshot is available.

@@ -1,0 +1,23 @@
+{
+  "type": "champion",
+  "format": "standAloneComplex",
+  "version": "14.10.1",
+  "data": {
+    "Ahri": {
+      "id": "Ahri",
+      "key": "103",
+      "name": "Ahri",
+      "title": "the Nine-Tailed Fox",
+      "tags": ["Mage", "Assassin"],
+      "blurb": "Innately connected to the latent power of Runeterra, Ahri is a mage."
+    },
+    "Syndra": {
+      "id": "Syndra",
+      "key": "134",
+      "name": "Syndra",
+      "title": "the Dark Sovereign",
+      "tags": ["Mage"],
+      "blurb": "Syndra is a fearsome Ionian mage with incredible power."
+    }
+  }
+}
