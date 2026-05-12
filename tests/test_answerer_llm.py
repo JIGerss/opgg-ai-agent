@@ -11,8 +11,8 @@ class FakeGenerator:
     def __init__(self) -> None:
         self.calls = []
 
-    def generate(self, question, context, fallback_answer):
-        self.calls.append({"question": question, "context": context, "fallback_answer": fallback_answer})
+    def invoke(self, messages):
+        self.calls.append(messages)
         return "Generated answer with cited patch and source."
 
 
@@ -40,5 +40,6 @@ def test_answerer_uses_generator_and_preserves_source_metadata(tmp_path):
     assert answer["patch"] == "14.10"
     assert answer["source"] == "opgg"
     assert answer["freshness"] == "2026-05-12T07:00:00+00:00"
-    assert answer["generation"] == {"used": True, "provider": "openai-compatible"}
-    assert generator.calls[0]["context"]["stats"]["win_rate"] == 0.518
+    assert answer["generation"] == {"used": True, "provider": "langchain"}
+    assert "Local data JSON" in generator.calls[0][1].content
+    assert '"win_rate": 0.518' in generator.calls[0][1].content

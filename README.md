@@ -1,6 +1,6 @@
 # OPGG AI Agent
 
-Local stdio MCP server for League of Legends meta questions. It stores Riot/Data Dragon static data and OP.GG-style Global Emerald+ snapshots in SQLite, builds local retrieval chunks, and exposes MCP tools for stats, builds, matchups, refreshes, and hybrid search.
+Local stdio MCP server and LangChain agent for League of Legends meta questions. It stores Riot/Data Dragon static data and OP.GG-style Global Emerald+ snapshots in SQLite, builds local retrieval chunks, and exposes MCP tools, LangChain tools, and a command-line TUI for stats, builds, matchups, refreshes, and hybrid search.
 
 ## Setup
 
@@ -60,4 +60,15 @@ TUI commands:
 
 All successful answers include `patch`, `source`, `tier`, `region`, and `freshness` when a local snapshot is available.
 
-`ask_lol_meta` uses structured data first. When `OPENAI_API_KEY` and `OPENAI_MODEL` are configured, it sends the local context to an OpenAI-compatible `/chat/completions` endpoint for more natural wording. If the provider call fails, it returns the deterministic local fallback answer.
+`ask_lol_meta` uses a LangGraph workflow: structured data first, hybrid retrieval second, then optional LangChain model generation. When `OPENAI_API_KEY` and `OPENAI_MODEL` are configured, the workflow uses `langchain-openai` against the configured OpenAI-compatible base URL. If the model call fails or no model is configured, it returns the deterministic local fallback answer.
+
+## LangChain
+
+The `langchain_agent` package is the primary agent layer:
+
+- `models`: builds a LangChain `ChatOpenAI` model from `.env`.
+- `tools`: exposes local champion stats, builds, matchups, and knowledge search as LangChain tools.
+- `workflow`: runs the LangGraph retrieval and answer-generation workflow used by `ask_lol_meta`.
+- `mcp`: provides a local stdio MCP config and loader for `langchain-mcp-adapters`.
+
+The existing MCP server and TUI remain stable entrypoints; they now call the LangChain workflow internally.
