@@ -14,6 +14,7 @@ from mcp_server.tools import LolTools
 HELP_TEXT = """Commands:
   <question>                              Ask a natural-language LoL meta question
   /refresh [riot|opgg|all]                Refresh local data
+  /rebuild-index                          Rebuild Chroma vectors from local chunks
   /stats <champion> [role] [patch]        Show champion stats
   /build <champion> <role> [patch]        Show build, runes, and skills
   /matchup <champion> <opponent> <role> [patch]
@@ -59,6 +60,9 @@ def handle_line(line: str, tools: LolTools, output: TextIO = sys.stdout) -> bool
         return True
     if command == "refresh":
         _print_result(tools.refresh_data(source=args[0] if args else "all"), output)
+        return True
+    if command == "rebuild-index":
+        _print_result(tools.rebuild_vector_index(), output)
         return True
     if command == "stats":
         if len(args) < 1:
@@ -138,6 +142,7 @@ def _print_result(result: dict[str, Any], output: TextIO) -> None:
 
     data = result.get("data") if "answer" in result else result
     if data is not None:
+        _print_chunk_summary(data, output)
         output.write(json.dumps(data, ensure_ascii=False, indent=2, sort_keys=True))
         output.write("\n")
 
@@ -149,6 +154,16 @@ def _metadata_line(result: dict[str, Any]) -> str:
         if value:
             parts.append(f"{key}={value}")
     return " ".join(parts)
+
+
+def _print_chunk_summary(data: dict[str, Any], output: TextIO) -> None:
+    for chunk in data.get("chunks", []):
+        metadata = chunk.get("metadata", {})
+        retrieval = metadata.get("retrieval")
+        score = metadata.get("score")
+        if retrieval is None or score is None:
+            continue
+        output.write(f"{chunk.get('id')} retrieval={retrieval} score={float(score):.3f}\n")
 
 
 if __name__ == "__main__":

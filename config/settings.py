@@ -12,13 +12,19 @@ class Settings:
     data_dir: Path = Path("data")
     sqlite_path: Path = Path("data/lol_meta.db")
     vector_index_path: Path = Path("data/vector_index.json")
+    chroma_dir: Path = Path("data/chroma")
+    chroma_collection: str = "lol_meta_chunks"
     riot_api_key: str | None = None
     opgg_url_template: str = "https://www.op.gg/champions/{champion}/build/{role}"
+    opgg_champion_roles: list[tuple[str, str]] | None = None
     opgg_tier: str = "emerald_plus"
     opgg_region: str = "global"
     openai_api_key: str | None = None
     openai_base_url: str | None = None
     openai_model: str | None = None
+    openai_embedding_api_key: str | None = None
+    openai_embedding_base_url: str | None = None
+    openai_embedding_model: str | None = None
 
     @classmethod
     def from_env(cls) -> "Settings":
@@ -28,16 +34,31 @@ class Settings:
             data_dir=data_dir,
             sqlite_path=Path(config.get("LOL_AGENT_SQLITE_PATH") or str(data_dir / "lol_meta.db")),
             vector_index_path=Path(config.get("LOL_AGENT_VECTOR_INDEX_PATH") or str(data_dir / "vector_index.json")),
+            chroma_dir=Path(config.get("LOL_AGENT_CHROMA_DIR") or str(data_dir / "chroma")),
+            chroma_collection=config.get("CHROMA_COLLECTION") or cls.chroma_collection,
             riot_api_key=config.get("RIOT_API_KEY"),
             opgg_url_template=config.get("OPGG_URL_TEMPLATE") or cls.opgg_url_template,
+            opgg_champion_roles=_parse_champion_roles(config.get("OPGG_CHAMPION_ROLES")),
             opgg_tier=config.get("OPGG_TIER") or cls.opgg_tier,
             opgg_region=config.get("OPGG_REGION") or cls.opgg_region,
             openai_api_key=config.get("OPENAI_API_KEY"),
             openai_base_url=config.get("OPENAI_BASE_URL"),
             openai_model=config.get("OPENAI_MODEL"),
+            openai_embedding_api_key=config.get("OPENAI_EMBEDDING_API_KEY") or "dummy",
+            openai_embedding_base_url=config.get("OPENAI_EMBEDDING_BASE_URL"),
+            openai_embedding_model=config.get("OPENAI_EMBEDDING_MODEL"),
         )
 
 
 def _merged_env(dotenv_path: Path) -> dict[str, str]:
     dotenv_config = {key: value for key, value in dotenv_values(dotenv_path).items() if value is not None}
     return {**dotenv_config, **os.environ}
+
+
+def _parse_champion_roles(raw: str | None) -> list[tuple[str, str]]:
+    targets: list[tuple[str, str]] = []
+    for item in (raw or "").split(","):
+        champion, separator, role = item.partition(":")
+        if separator and champion.strip() and role.strip():
+            targets.append((champion.strip(), role.strip()))
+    return targets

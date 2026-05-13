@@ -1,6 +1,7 @@
 from datetime import UTC, datetime
 
-from ingestion.models import ChampionSnapshot, ChampionStats
+from config import Settings
+from ingestion.models import Build, ChampionSnapshot, ChampionStats
 from langchain_agent.workflow import LangChainLolWorkflow
 from mcp_server.tools import LolTools
 from storage.sqlite_store import SQLiteStore
@@ -22,7 +23,7 @@ def test_mcp_tool_get_champion_stats_returns_stable_schema(tmp_path):
             stats=ChampionStats(win_rate=0.518, pick_rate=0.094, ban_rate=0.071, games=186543),
         )
     )
-    tools = LolTools(store=store, vector_index=index)
+    tools = LolTools(store=store, vector_index=index, settings=Settings())
 
     result = tools.get_champion_stats("Ahri", role="mid")
 
@@ -41,6 +42,47 @@ def test_mcp_tool_get_champion_stats_returns_stable_schema(tmp_path):
 def test_lol_tools_uses_langchain_workflow_for_meta_questions(tmp_path):
     store = SQLiteStore(tmp_path / "lol.db")
     index = LocalVectorIndex(tmp_path / "vectors.json")
-    tools = LolTools(store=store, vector_index=index)
+    tools = LolTools(store=store, vector_index=index, settings=Settings())
 
     assert isinstance(tools.answerer, LangChainLolWorkflow)
+
+
+def test_mcp_tool_rebuild_vector_index_indexes_sqlite_chunks(tmp_path):
+    store = SQLiteStore(tmp_path / "lol.db")
+    index = LocalVectorIndex(
+        tmp_path / "vectors.json",
+        chroma_dir=tmp_path / "chroma",
+        collection_name="mcp_rebuild",
+        embeddings=KeywordEmbeddings(),
+    )
+    store.initialize()
+    snapshot = ChampionSnapshot(
+        patch="14.10",
+        region="global",
+        tier="emerald_plus",
+        champion="Ahri",
+        role="mid",
+        fetched_at=datetime(2026, 5, 12, 7, 0, tzinfo=UTC),
+        stats=ChampionStats(win_rate=0.518, pick_rate=0.094, ban_rate=0.071, games=186543),
+        builds=[Build(items=["Malignance"], win_rate=0.541, pick_rate=0.284)],
+    )
+    store.upsert_chunks(index.upsert_chunks_from_snapshot(snapshot))
+    tools = LolTools(store=store, vector_index=index, settings=Settings())
+
+    result = tools.rebuild_vector_index()
+
+    assert result["indexed_chunks"] == 2
+    assert result["collection"] == "mcp_rebuild"
+    assert result["embedding_model"] == "configured"
+
+
+class KeywordEmbeddings:
+    def embed_documents(self, texts: list[str]) -> list[list[float]]:
+        return [self._embed(text) for text in texts]
+
+    def embed_query(self, text: str) -> list[float]:
+        return self._embed(text)
+
+    def _embed(self, text: str) -> list[float]:
+        lower = text.lower()
+        return [float("ahri" in lower), float("malignance" in lower)]

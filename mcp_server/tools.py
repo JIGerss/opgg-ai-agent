@@ -4,7 +4,7 @@ from typing import Any
 
 from config import Settings
 from ingestion.pipeline import RefreshPipeline
-from langchain_agent.models import build_langchain_chat_model
+from langchain_agent.models import build_langchain_chat_model, build_langchain_embeddings
 from langchain_agent.workflow import LangChainLolWorkflow
 from retrieval.hybrid import HybridRetriever
 from storage.sqlite_store import SQLiteStore, snapshot_metadata
@@ -20,7 +20,12 @@ class LolTools:
     ) -> None:
         self.settings = settings or Settings.from_env()
         self.store = store or SQLiteStore(self.settings.sqlite_path)
-        self.vector_index = vector_index or LocalVectorIndex(self.settings.vector_index_path)
+        self.vector_index = vector_index or LocalVectorIndex(
+            self.settings.vector_index_path,
+            chroma_dir=self.settings.chroma_dir,
+            collection_name=self.settings.chroma_collection,
+            embeddings=build_langchain_embeddings(self.settings),
+        )
         self.store.initialize()
         self.retriever = HybridRetriever(self.store, self.vector_index)
         self.answerer = LangChainLolWorkflow(self.retriever, model=build_langchain_chat_model(self.settings))
@@ -31,6 +36,13 @@ class LolTools:
         payload = result.to_dict()
         payload["freshness_policy"] = "Old successful snapshots are retained when a refresh source fails."
         return payload
+
+    def rebuild_vector_index(self) -> dict[str, Any]:
+        chunks = self.store.search_chunks(limit=100000)
+        result = self.vector_index.rebuild_chroma(chunks)
+        result["embedding_model"] = self.settings.openai_embedding_model or ("configured" if self.vector_index.embeddings else None)
+        result["chunks_available"] = len(chunks)
+        return result
 
     def get_champion_stats(self, champion: str, role: str | None = None, patch: str | None = None) -> dict[str, Any]:
         snapshot = self.store.latest_snapshot(champion=champion, role=role, patch=patch)

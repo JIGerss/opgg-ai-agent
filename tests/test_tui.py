@@ -23,6 +23,10 @@ class FakeTools:
         self.calls.append(("refresh_data", (), {"source": source}))
         return {"source": source, "riot_champions": 2, "opgg_snapshots": 1, "errors": []}
 
+    def rebuild_vector_index(self) -> dict:
+        self.calls.append(("rebuild_vector_index", (), {}))
+        return {"indexed_chunks": 5, "collection": "lol_meta_chunks", "embedding_model": "bge-m3"}
+
     def get_champion_stats(self, champion: str, role: str | None = None, patch: str | None = None) -> dict:
         self.calls.append(("get_champion_stats", (champion,), {"role": role, "patch": patch}))
         return {"champion": champion, "role": role, "patch": patch or "14.10", "source": "opgg", "freshness": "fresh", "stats": {}}
@@ -37,7 +41,16 @@ class FakeTools:
 
     def search_lol_knowledge(self, query: str, filters: dict[str, str] | None = None) -> dict:
         self.calls.append(("search_lol_knowledge", (query,), {"filters": filters}))
-        return {"query": query, "chunks": []}
+        return {
+            "query": query,
+            "chunks": [
+                {
+                    "id": "14.10:Ahri:mid:build:0",
+                    "text": "Ahri mid recommended build #1: Malignance.",
+                    "metadata": {"retrieval": "bm25", "score": 0.75},
+                }
+            ],
+        }
 
 
 def test_parse_line_recognizes_chat_and_commands():
@@ -46,6 +59,7 @@ def test_parse_line_recognizes_chat_and_commands():
     assert parse_line('/build "Miss Fortune" bot 14.10') == ParsedInput("build", ["Miss Fortune", "bot", "14.10"])
     assert parse_line("/matchup Aatrox Fiora top") == ParsedInput("matchup", ["Aatrox", "Fiora", "top"])
     assert parse_line("/refresh opgg") == ParsedInput("refresh", ["opgg"])
+    assert parse_line("/rebuild-index") == ParsedInput("rebuild-index", [])
     assert parse_line("/exit") == ParsedInput("exit", [])
 
 
@@ -74,6 +88,7 @@ def test_handle_tool_commands_dispatch_to_lol_tools():
     assert handle_line('/build "Miss Fortune" bot', tools, output) is True
     assert handle_line("/matchup Aatrox Fiora top", tools, output) is True
     assert handle_line("/search current adc strong", tools, output) is True
+    assert handle_line("/rebuild-index", tools, output) is True
 
     assert tools.calls == [
         ("refresh_data", (), {"source": "opgg"}),
@@ -81,7 +96,17 @@ def test_handle_tool_commands_dispatch_to_lol_tools():
         ("get_build_recommendation", ("Miss Fortune", "bot"), {"patch": None}),
         ("get_matchup", ("Aatrox", "Fiora", "top"), {"patch": None}),
         ("search_lol_knowledge", ("current adc strong",), {"filters": None}),
+        ("rebuild_vector_index", (), {}),
     ]
+
+
+def test_search_output_shows_retrieval_source_and_score():
+    output = io.StringIO()
+
+    handle_line("/search Ahri build", FakeTools(), output)
+
+    rendered = output.getvalue()
+    assert "14.10:Ahri:mid:build:0 retrieval=bm25 score=0.750" in rendered
 
 
 def test_handle_line_shows_usage_for_unknown_or_incomplete_commands():

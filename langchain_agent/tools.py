@@ -8,7 +8,11 @@ from retrieval.hybrid import HybridRetriever
 from storage.sqlite_store import SQLiteStore, snapshot_metadata
 
 
-def create_lol_langchain_tools(store: SQLiteStore, retriever: HybridRetriever) -> list[StructuredTool]:
+def create_lol_langchain_tools(
+    store: SQLiteStore,
+    retriever: HybridRetriever,
+    rebuild_vector_index: Any | None = None,
+) -> list[StructuredTool]:
     def get_champion_stats(champion: str, role: str | None = None, patch: str | None = None) -> dict[str, Any]:
         """Get local OP.GG champion win rate, pick rate, ban rate, patch, source, and freshness."""
         snapshot = store.latest_snapshot(champion=champion, role=role, patch=patch)
@@ -46,11 +50,18 @@ def create_lol_langchain_tools(store: SQLiteStore, retriever: HybridRetriever) -
         """Search local LoL knowledge chunks with hybrid retrieval and graph expansion."""
         return {"query": query, "chunks": retriever.search(query)}
 
+    def rebuild_vector_index_tool() -> dict[str, Any]:
+        """Rebuild the local Chroma vector index from SQLite document chunks."""
+        if rebuild_vector_index is None:
+            return {"error": "not_available", "message": "Vector index rebuild is not available in this context."}
+        return rebuild_vector_index()
+
     return [
         StructuredTool.from_function(get_champion_stats),
         StructuredTool.from_function(get_build_recommendation),
         StructuredTool.from_function(get_matchup),
         StructuredTool.from_function(search_lol_knowledge),
+        StructuredTool.from_function(rebuild_vector_index_tool, name="rebuild_vector_index"),
     ]
 
 

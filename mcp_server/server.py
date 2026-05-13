@@ -24,6 +24,12 @@ def refresh_data(source: str = "all") -> dict[str, Any]:
 
 
 @mcp.tool()
+def rebuild_vector_index() -> dict[str, Any]:
+    """Rebuild the local Chroma vector index from SQLite document chunks."""
+    return get_tools().rebuild_vector_index()
+
+
+@mcp.tool()
 def get_champion_stats(champion: str, role: str | None = None, patch: str | None = None) -> dict[str, Any]:
     """Return structured Global Emerald+ champion stats from the local OP.GG snapshot."""
     return get_tools().get_champion_stats(champion, role=role, patch=patch)

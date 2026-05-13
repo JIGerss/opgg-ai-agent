@@ -7,7 +7,7 @@ from langchain_core.messages import AIMessage
 from config import Settings
 from ingestion.models import ChampionSnapshot, ChampionStats
 from langchain_agent.mcp import build_local_mcp_server_config
-from langchain_agent.models import normalize_openai_base_url
+from langchain_agent.models import build_langchain_embeddings, normalize_openai_base_url
 from langchain_agent.tools import create_lol_langchain_tools
 from langchain_agent.workflow import LangChainLolWorkflow
 from retrieval.hybrid import HybridRetriever
@@ -46,17 +46,35 @@ def test_normalize_openai_base_url_accepts_base_or_full_chat_endpoint():
     assert normalize_openai_base_url(None) == "https://api.openai.com/v1"
     assert normalize_openai_base_url("https://example.test/v1") == "https://example.test/v1"
     assert normalize_openai_base_url("https://example.test/v1/chat/completions") == "https://example.test/v1"
+    assert normalize_openai_base_url("https://example.test/v1/embeddings") == "https://example.test/v1"
+
+
+def test_build_langchain_embeddings_uses_dedicated_bge_m3_config():
+    settings = Settings(
+        openai_api_key="chat-key",
+        openai_base_url="https://api.deepseek.com/chat/completions",
+        openai_embedding_api_key="embedding-key",
+        openai_embedding_base_url="http://127.0.0.1:8000/v1/embeddings",
+        openai_embedding_model="bge-m3",
+    )
+
+    embeddings = build_langchain_embeddings(settings)
+
+    assert embeddings is not None
+    assert embeddings.model == "bge-m3"
+    assert str(embeddings.client._client.base_url) == "http://127.0.0.1:8000/v1/"
 
 
 def test_create_lol_langchain_tools_exposes_agent_tool_contract(tmp_path):
     store, retriever = _store_and_retriever(tmp_path)
-    tools = create_lol_langchain_tools(store=store, retriever=retriever)
+    tools = create_lol_langchain_tools(store=store, retriever=retriever, rebuild_vector_index=lambda: {"indexed_chunks": 0})
 
     assert [tool.name for tool in tools] == [
         "get_champion_stats",
         "get_build_recommendation",
         "get_matchup",
         "search_lol_knowledge",
+        "rebuild_vector_index",
     ]
     stats = tools[0].invoke({"champion": "Ahri", "role": "mid"})
     assert stats["champion"] == "Ahri"
@@ -86,6 +104,75 @@ def test_langchain_workflow_falls_back_without_model(tmp_path):
 
     assert "51.8%" in answer["answer"]
     assert answer["generation"] == {"used": False, "provider": "langchain"}
+
+
+def test_langgraph_workflow_skips_hybrid_search_when_structured_data_matches():
+    class StructuredRetriever:
+        def __init__(self) -> None:
+            self.search_calls = 0
+
+        def answer_structured(self, question):
+            return {
+                "champion": "Ahri",
+                "role": "mid",
+                "patch": "14.10",
+                "region": "global",
+                "tier": "emerald_plus",
+                "source": "opgg",
+                "freshness": "2026-05-12T07:00:00+00:00",
+                "stats": {"win_rate": 0.518},
+                "builds": [],
+                "runes": [],
+                "skills": None,
+            }
+
+        def search(self, question):
+            self.search_calls += 1
+            return []
+
+        def latest_metadata(self):
+            return None
+
+    retriever = StructuredRetriever()
+    answer = LangChainLolWorkflow(retriever=retriever, model=None).ask("Ahri mid win rate")
+
+    assert retriever.search_calls == 0
+    assert answer["patch"] == "14.10"
+
+
+def test_langgraph_workflow_uses_hybrid_search_for_explanatory_questions():
+    class SearchRetriever:
+        def __init__(self) -> None:
+            self.search_calls = 0
+
+        def answer_structured(self, question):
+            return None
+
+        def search(self, question):
+            self.search_calls += 1
+            return [
+                {
+                    "id": "14.10:Ahri:mid:build:0",
+                    "text": "Ahri mid recommended build #1: Malignance.",
+                    "metadata": {
+                        "patch": "14.10",
+                        "source": "opgg",
+                        "freshness": "2026-05-12T07:00:00+00:00",
+                        "retrieval": "bm25",
+                        "score": 3.2,
+                    },
+                }
+            ]
+
+        def latest_metadata(self):
+            return None
+
+    retriever = SearchRetriever()
+    answer = LangChainLolWorkflow(retriever=retriever, model=None).ask("Why build Malignance on Ahri?")
+
+    assert retriever.search_calls == 1
+    assert answer["data"]["chunks"][0]["metadata"]["retrieval"] == "bm25"
+    assert answer["patch"] == "14.10"
 
 
 def test_build_local_mcp_server_config_uses_stdio_python_module():

@@ -60,7 +60,7 @@ class RefreshPipeline:
                 errors.append(f"riot: {exc}")
 
         if source in {"opgg", "all"}:
-            targets = champion_roles or _champion_roles_from_env_default()
+            targets = champion_roles or self.settings.opgg_champion_roles or []
             for champion, role in targets:
                 try:
                     snapshot = self.opgg.fetch_champion_snapshot(champion, role)
@@ -71,17 +71,3 @@ class RefreshPipeline:
                     errors.append(f"opgg:{champion}:{role}: {exc}")
 
         return RefreshResult(source=source, riot_champions=riot_count, opgg_snapshots=opgg_count, errors=errors)
-
-
-def _champion_roles_from_env_default() -> list[tuple[str, str]]:
-    import os
-
-    raw = os.getenv("OPGG_CHAMPION_ROLES", "")
-    targets: list[tuple[str, str]] = []
-    for item in raw.split(","):
-        if not item.strip():
-            continue
-        champion, _, role = item.partition(":")
-        if champion and role:
-            targets.append((champion.strip(), role.strip()))
-    return targets

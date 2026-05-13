@@ -1,5 +1,8 @@
 from datetime import UTC, datetime
 
+import pytest
+from langchain_core.embeddings import Embeddings
+
 from ingestion.models import (
     Build,
     Champion,
@@ -9,8 +12,10 @@ from ingestion.models import (
     RuneSet,
     SkillOrder,
 )
+from ingestion.chunker import build_chunks_for_snapshot
 from rag.answerer import Answerer
 from retrieval.hybrid import HybridRetriever
+from retrieval.bm25 import BM25Retriever
 from storage.sqlite_store import SQLiteStore
 from storage.vector_index import LocalVectorIndex
 
@@ -67,3 +72,104 @@ def test_answerer_includes_patch_source_and_freshness(tmp_path):
     assert answer["patch"] == "14.10"
     assert answer["source"] == "opgg"
     assert answer["freshness"] == "2026-05-12T07:00:00+00:00"
+
+
+def test_bm25_retriever_scores_and_filters_sqlite_chunks(tmp_path):
+    store = SQLiteStore(tmp_path / "lol.db")
+    store.initialize()
+    chunks = [
+        chunk
+        for chunk in build_chunks_for_snapshot(_snapshot())
+        if chunk.metadata["section"] in {"build", "matchup"}
+    ]
+    store.upsert_chunks(chunks)
+
+    results = BM25Retriever(store).search("Ahri Malignance build", filters={"role": "mid"}, limit=2)
+
+    assert results[0]["metadata"]["section"] == "build"
+    assert results[0]["metadata"]["retrieval"] == "bm25"
+    assert results[0]["metadata"]["score"] > 0
+
+
+def test_hybrid_retriever_fuses_bm25_vector_and_graph_expansion(tmp_path):
+    store = SQLiteStore(tmp_path / "lol.db")
+    index = LocalVectorIndex(tmp_path / "vectors.json")
+    store.initialize()
+    snapshot = _snapshot()
+    store.upsert_snapshot(snapshot)
+    chunks = index.upsert_chunks_from_snapshot(snapshot)
+    store.upsert_chunks(chunks)
+
+    retriever = HybridRetriever(store, index)
+    results = retriever.search("Ahri build into Syndra", filters={"role": "mid"}, limit=5)
+
+    retrieval_sources = {chunk["metadata"].get("retrieval") for chunk in results}
+    assert "bm25" in retrieval_sources
+    assert "vector" in retrieval_sources
+    assert len({chunk["id"] for chunk in results}) == len(results)
+    assert all("score" in chunk["metadata"] for chunk in results)
+
+
+def test_vector_index_uses_chroma_when_embeddings_are_configured(tmp_path):
+    pytest.importorskip("langchain_chroma")
+    index = LocalVectorIndex(
+        tmp_path / "vectors.json",
+        chroma_dir=tmp_path / "chroma",
+        collection_name="test_lol_chunks",
+        embeddings=KeywordEmbeddings(),
+    )
+    snapshot = _snapshot()
+
+    index.upsert_chunks_from_snapshot(snapshot)
+    results = index.search("Malignance build", filters={"section": "build"}, limit=1)
+
+    assert results[0].id == "14.10:Ahri:mid:build:0"
+    assert results[0].metadata["retrieval"] == "vector"
+    assert isinstance(results[0].metadata["score"], float)
+
+
+def test_vector_index_rebuilds_chroma_from_existing_chunks(tmp_path):
+    pytest.importorskip("langchain_chroma")
+    chunks = build_chunks_for_snapshot(_snapshot())
+    index = LocalVectorIndex(
+        tmp_path / "vectors.json",
+        chroma_dir=tmp_path / "chroma",
+        collection_name="test_rebuild_chunks",
+        embeddings=KeywordEmbeddings(),
+    )
+
+    result = index.rebuild_chroma(chunks)
+    results = index.search("Electrocute runes", filters={"section": "runes"}, limit=1)
+
+    assert result == {"indexed_chunks": len(chunks), "collection": "test_rebuild_chunks"}
+    assert results[0].metadata["retrieval"] == "vector"
+
+
+def test_vector_index_rebuild_reports_missing_embedding_configuration(tmp_path):
+    chunks = build_chunks_for_snapshot(_snapshot())
+    index = LocalVectorIndex(tmp_path / "vectors.json", chroma_dir=tmp_path / "chroma")
+
+    result = index.rebuild_chroma(chunks)
+
+    assert result == {
+        "indexed_chunks": 0,
+        "collection": "lol_meta_chunks",
+        "error": "Chroma embedding is not configured. Set OPENAI_EMBEDDING_BASE_URL and OPENAI_EMBEDDING_MODEL.",
+    }
+
+
+class KeywordEmbeddings(Embeddings):
+    def embed_documents(self, texts: list[str]) -> list[list[float]]:
+        return [self._embed(text) for text in texts]
+
+    def embed_query(self, text: str) -> list[float]:
+        return self._embed(text)
+
+    def _embed(self, text: str) -> list[float]:
+        lower = text.lower()
+        return [
+            float("ahri" in lower),
+            float("malignance" in lower),
+            float("syndra" in lower),
+            float("electrocute" in lower),
+        ]

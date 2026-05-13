@@ -6,6 +6,7 @@ from ingestion.models import normalize_role
 from storage.sqlite_store import SQLiteStore, snapshot_metadata
 from storage.vector_index import LocalVectorIndex
 
+from .bm25 import BM25Retriever
 from .query_parser import parse_question
 
 
@@ -13,6 +14,7 @@ class HybridRetriever:
     def __init__(self, store: SQLiteStore, vector_index: LocalVectorIndex) -> None:
         self.store = store
         self.vector_index = vector_index
+        self.bm25 = BM25Retriever(store)
 
     def answer_structured(self, question: str) -> dict[str, Any] | None:
         parsed = parse_question(question)
@@ -51,16 +53,49 @@ class HybridRetriever:
         expand_terms = []
         if parsed.champion:
             expand_terms = [edge["target_id"] for edge in self.store.graph_neighbors("champion", parsed.champion, limit=10)]
-        chunks = self.vector_index.search(query, filters=metadata_filter, limit=limit, expand_terms=expand_terms)
-        if len(chunks) < limit:
-            known_ids = {chunk.id for chunk in chunks}
-            for chunk in self.store.search_chunks(metadata_filter, limit=limit):
-                if chunk.id not in known_ids:
-                    chunks.append(chunk)
-                if len(chunks) >= limit:
-                    break
-        return [chunk.to_dict() for chunk in chunks[:limit]]
+        bm25_results = self.bm25.search(query, filters=metadata_filter, limit=limit * 2, expand_terms=expand_terms)
+        vector_results = [
+            chunk.to_dict()
+            for chunk in self.vector_index.search(query, filters=metadata_filter, limit=limit * 2, expand_terms=expand_terms)
+        ]
+        return _fuse_results([("bm25", bm25_results, 0.55), ("vector", vector_results, 0.45)], limit=limit)
 
     def latest_metadata(self) -> dict[str, str] | None:
         snapshot = self.store.latest_snapshot()
         return snapshot_metadata(snapshot) if snapshot else None
+
+
+def _fuse_results(result_sets: list[tuple[str, list[dict[str, Any]], float]], limit: int) -> list[dict[str, Any]]:
+    fused: dict[str, dict[str, Any]] = {}
+    for source, results, weight in result_sets:
+        max_score = max((float(result.get("metadata", {}).get("score", 0.0)) for result in results), default=0.0)
+        for rank, result in enumerate(results):
+            metadata = dict(result.get("metadata", {}))
+            raw_score = float(metadata.get("score", 0.0))
+            normalized = raw_score / max_score if max_score else 0.0
+            rank_bonus = 1 / (rank + 1)
+            weighted_score = weight * normalized + 0.1 * rank_bonus
+            existing = fused.get(result["id"])
+            if existing is None:
+                payload = {**result, "metadata": metadata}
+                payload["metadata"]["retrieval"] = source
+                payload["metadata"]["retrieval_sources"] = [source]
+                payload["metadata"]["score"] = weighted_score
+                payload["metadata"]["_best_source_score"] = weighted_score
+                fused[result["id"]] = payload
+                continue
+
+            existing_metadata = existing["metadata"]
+            sources = list(existing_metadata.get("retrieval_sources", []))
+            if source not in sources:
+                sources.append(source)
+            existing_metadata["retrieval_sources"] = sources
+            existing_metadata["score"] = float(existing_metadata.get("score", 0.0)) + weighted_score
+            if weighted_score > float(existing_metadata.get("_best_source_score", -1.0)):
+                existing_metadata["retrieval"] = source
+                existing_metadata["_best_source_score"] = weighted_score
+
+    ranked = sorted(fused.values(), key=lambda result: float(result["metadata"].get("score", 0.0)), reverse=True)
+    for result in ranked:
+        result["metadata"].pop("_best_source_score", None)
+    return ranked[:limit]
