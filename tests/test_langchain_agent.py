@@ -96,6 +96,11 @@ def test_langchain_workflow_uses_model_and_preserves_answer_schema(tmp_path):
     assert "Local data JSON" in model.messages[0][1].content
     assert "默认使用中文回答" in model.messages[0][0].content
     assert "emerald_plus 表示翡翠及以上" in model.messages[0][0].content
+    assert answer["llm"]["input"]["system_prompt"] == model.messages[0][0].content
+    assert answer["llm"]["input"]["question"] == "Ahri mid 胜率怎么样"
+    assert answer["llm"]["input"]["local_data"]["champion"] == "Ahri"
+    assert "胜率" in answer["llm"]["input"]["fallback_answer"]
+    assert answer["llm"]["output"]["answer"] == answer["answer"]
 
 
 def test_langchain_workflow_falls_back_without_model(tmp_path):
@@ -108,6 +113,10 @@ def test_langchain_workflow_falls_back_without_model(tmp_path):
     assert "胜率" in answer["answer"]
     assert "版本 14.10" in answer["answer"]
     assert answer["generation"] == {"used": False, "provider": "langchain"}
+    assert answer["rag"]["mode"] == "structured"
+    assert answer["rag"]["context"]["champion"] == "Ahri"
+    assert answer["llm"]["input"] is None
+    assert answer["llm"]["output"]["answer"] == answer["answer"]
 
 
 def test_langgraph_workflow_skips_hybrid_search_when_structured_data_matches():
@@ -178,6 +187,8 @@ def test_langgraph_workflow_uses_hybrid_search_for_explanatory_questions():
     assert answer["data"]["chunks"][0]["metadata"]["retrieval"] == "bm25"
     assert "推荐出装" in answer["answer"]
     assert answer["patch"] == "14.10"
+    assert answer["rag"]["mode"] == "hybrid"
+    assert answer["rag"]["context"]["chunks"][0]["id"] == "14.10:Ahri:mid:build:0"
 
 
 def test_build_local_mcp_server_config_uses_stdio_python_module():

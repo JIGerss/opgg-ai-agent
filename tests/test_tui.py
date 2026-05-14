@@ -17,6 +17,20 @@ class FakeTools:
             "source": "opgg",
             "freshness": "2026-05-12T07:00:00+00:00",
             "data": {"champion": "Ahri", "role": "mid"},
+            "rag": {"mode": "structured", "context": {"champion": "Ahri", "role": "mid"}},
+            "llm": {
+                "input": {
+                    "system_prompt": "Use local data.",
+                    "question": question,
+                    "local_data": {"champion": "Ahri", "role": "mid"},
+                    "fallback_answer": "Ahri mid has a 51.8% win rate.",
+                },
+                "output": {
+                    "used": True,
+                    "provider": "langchain",
+                    "answer": "Ahri mid has a 51.8% win rate.",
+                },
+            },
         }
 
     def refresh_data(self, source: str = "all") -> dict:
@@ -72,10 +86,18 @@ def test_handle_chat_input_calls_ask_and_prints_metadata():
     assert keep_running is True
     assert tools.calls == [("ask_lol_meta", ("Ahri mid 胜率怎么样",), {})]
     rendered = output.getvalue()
+    assert "=== LLM OUTPUT ===" in rendered
     assert "Ahri mid has a 51.8% win rate." in rendered
-    assert "patch=14.10" in rendered
-    assert "source=opgg" in rendered
-    assert "freshness=2026-05-12T07:00:00+00:00" in rendered
+    assert '"used": true' in rendered
+    assert '"provider": "langchain"' in rendered
+    assert "=== METADATA ===" in rendered
+    assert "patch: 14.10" in rendered
+    assert "source: opgg" in rendered
+    assert "freshness: 2026-05-12T07:00:00+00:00" in rendered
+    assert "=== RAG CONTEXT ===" in rendered
+    assert "mode: structured" in rendered
+    assert "=== LLM INPUT ===" in rendered
+    assert '"system_prompt": "Use local data."' in rendered
     assert '"champion": "Ahri"' in rendered
 
 
@@ -106,7 +128,10 @@ def test_search_output_shows_retrieval_source_and_score():
     handle_line("/search Ahri build", FakeTools(), output)
 
     rendered = output.getvalue()
-    assert "14.10:Ahri:mid:build:0 retrieval=bm25 score=0.750" in rendered
+    assert "=== RAG SEARCH RESULTS ===" in rendered
+    assert "query: Ahri build" in rendered
+    assert "14.10:Ahri:mid:build:0 | retrieval=bm25 | score=0.750" in rendered
+    assert "=== RAG CHUNKS JSON ===" in rendered
 
 
 def test_handle_line_shows_usage_for_unknown_or_incomplete_commands():

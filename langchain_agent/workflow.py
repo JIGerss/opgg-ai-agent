@@ -22,6 +22,8 @@ class WorkflowState(TypedDict, total=False):
     source: str | None
     freshness: str | None
     generation_used: bool
+    rag_mode: str
+    llm_input: dict[str, Any] | None
 
 
 class LangChainLolWorkflow:
@@ -39,6 +41,15 @@ class LangChainLolWorkflow:
             "source": state.get("source"),
             "freshness": state.get("freshness"),
             "generation": {"used": bool(state.get("generation_used")), "provider": "langchain"},
+            "rag": {"mode": state.get("rag_mode", "unknown"), "context": state["context"]},
+            "llm": {
+                "input": state.get("llm_input"),
+                "output": {
+                    "used": bool(state.get("generation_used")),
+                    "provider": "langchain",
+                    "answer": state["answer"],
+                },
+            },
         }
 
     def _build_graph(self):
@@ -72,8 +83,9 @@ class LangChainLolWorkflow:
                 "patch": structured.get("patch"),
                 "source": structured.get("source"),
                 "freshness": structured.get("freshness"),
+                "rag_mode": "structured",
             }
-        return {"structured_found": False}
+        return {"structured_found": False, "rag_mode": "none"}
 
     def _route_after_structured_lookup(self, state: WorkflowState) -> bool:
         return bool(state.get("structured_found"))
@@ -89,22 +101,28 @@ class LangChainLolWorkflow:
             "patch": metadata.get("patch"),
             "source": metadata.get("source"),
             "freshness": metadata.get("freshness"),
+            "rag_mode": "hybrid",
         }
 
     def _generate(self, state: WorkflowState) -> WorkflowState:
         fallback_answer = state["fallback_answer"]
         if self.model is None:
-            return {"answer": fallback_answer, "generation_used": False}
+            return {"answer": fallback_answer, "generation_used": False, "llm_input": None}
 
+        system_prompt = (
+            "你只根据提供的本地数据回答英雄联盟版本与英雄强度问题，默认使用中文回答。"
+            "当 patch/source/freshness 可用时必须说明版本、数据来源和更新时间。"
+            "分段口径必须准确翻译：emerald_plus 表示翡翠及以上，global 表示全球。"
+            "如果数据缺失，直接说明缺少什么，不要猜测。"
+        )
+        llm_input = {
+            "system_prompt": system_prompt,
+            "question": state["question"],
+            "local_data": state["context"],
+            "fallback_answer": fallback_answer,
+        }
         messages = [
-            SystemMessage(
-                content=(
-                    "你只根据提供的本地数据回答英雄联盟版本与英雄强度问题，默认使用中文回答。"
-                    "当 patch/source/freshness 可用时必须说明版本、数据来源和更新时间。"
-                    "分段口径必须准确翻译：emerald_plus 表示翡翠及以上，global 表示全球。"
-                    "如果数据缺失，直接说明缺少什么，不要猜测。"
-                )
-            ),
+            SystemMessage(content=system_prompt),
             HumanMessage(
                 content=(
                     f"Question:\n{state['question']}\n\n"
@@ -117,6 +135,6 @@ class LangChainLolWorkflow:
             response = self.model.invoke(messages)
             answer = getattr(response, "content", response)
             answer_text = str(answer).strip()
-            return {"answer": answer_text or fallback_answer, "generation_used": True}
+            return {"answer": answer_text or fallback_answer, "generation_used": True, "llm_input": llm_input}
         except Exception:
-            return {"answer": fallback_answer, "generation_used": False}
+            return {"answer": fallback_answer, "generation_used": False, "llm_input": llm_input}

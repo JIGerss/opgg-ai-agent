@@ -131,29 +131,83 @@ def _print_startup(settings: Settings, output: TextIO) -> None:
 
 
 def _print_result(result: dict[str, Any], output: TextIO) -> None:
+    if "chunks" in result and "query" in result:
+        _print_search_result(result, output)
+        return
     if "answer" in result:
-        output.write(f"{result['answer']}\n")
+        _print_chat_result(result, output)
+        return
+
+    _print_section("TOOL RESULT", output)
+    if result.get("error"):
+        output.write(f"{result['error']}: {result.get('message', '')}\n")
+    output.write(json.dumps(result, ensure_ascii=False, indent=2, sort_keys=True))
+    output.write("\n")
+
+
+def _print_chat_result(result: dict[str, Any], output: TextIO) -> None:
+    _print_section("LLM OUTPUT", output)
+    output.write("answer:\n")
+    output.write(f"{result['answer']}\n")
+    llm = result.get("llm") or {}
+    llm_output = llm.get("output")
+    if llm_output:
+        output.write("json:\n")
+        output.write(json.dumps(llm_output, ensure_ascii=False, indent=2, sort_keys=True))
+        output.write("\n")
     if result.get("error"):
         output.write(f"{result['error']}: {result.get('message', '')}\n")
 
-    metadata = _metadata_line(result)
-    if metadata:
-        output.write(f"{metadata}\n")
+    _print_section("METADATA", output)
+    _print_metadata(result, output)
 
-    data = result.get("data") if "answer" in result else result
+    _print_section("RAG CONTEXT", output)
+    rag = result.get("rag") or {}
+    if rag:
+        output.write(f"mode: {rag.get('mode', 'unknown')}\n")
+    data = result.get("data")
     if data is not None:
         _print_chunk_summary(data, output)
         output.write(json.dumps(data, ensure_ascii=False, indent=2, sort_keys=True))
         output.write("\n")
 
+    _print_section("LLM INPUT", output)
+    llm_input = llm.get("input")
+    if llm_input is None:
+        output.write("null\n")
+    else:
+        output.write(json.dumps(llm_input, ensure_ascii=False, indent=2, sort_keys=True))
+        output.write("\n")
 
-def _metadata_line(result: dict[str, Any]) -> str:
-    parts = []
+    _print_section("RAW JSON", output)
+    output.write(json.dumps(result, ensure_ascii=False, indent=2, sort_keys=True))
+    output.write("\n")
+
+
+def _print_search_result(result: dict[str, Any], output: TextIO) -> None:
+    _print_section("RAG SEARCH RESULTS", output)
+    output.write(f"query: {result.get('query', '')}\n")
+    filters = result.get("filters") or {}
+    output.write(f"filters: {json.dumps(filters, ensure_ascii=False, sort_keys=True)}\n")
+    _print_chunk_summary(result, output)
+
+    _print_section("RAG CHUNKS JSON", output)
+    output.write(json.dumps(result, ensure_ascii=False, indent=2, sort_keys=True))
+    output.write("\n")
+
+
+def _print_section(title: str, output: TextIO) -> None:
+    output.write(f"=== {title} ===\n")
+
+
+def _print_metadata(result: dict[str, Any], output: TextIO) -> None:
     for key in ("patch", "source", "freshness"):
         value = result.get(key)
         if value:
-            parts.append(f"{key}={value}")
-    return " ".join(parts)
+            output.write(f"{key}: {value}\n")
+    generation = result.get("generation")
+    if generation:
+        output.write(f"generation: {json.dumps(generation, ensure_ascii=False, sort_keys=True)}\n")
 
 
 def _print_chunk_summary(data: dict[str, Any], output: TextIO) -> None:
@@ -163,7 +217,9 @@ def _print_chunk_summary(data: dict[str, Any], output: TextIO) -> None:
         score = metadata.get("score")
         if retrieval is None or score is None:
             continue
-        output.write(f"{chunk.get('id')} retrieval={retrieval} score={float(score):.3f}\n")
+        section = metadata.get("section")
+        section_text = f" | section={section}" if section else ""
+        output.write(f"{chunk.get('id')} | retrieval={retrieval} | score={float(score):.3f}{section_text}\n")
 
 
 if __name__ == "__main__":
