@@ -17,7 +17,7 @@ class HybridRetriever:
         self.bm25 = BM25Retriever(store)
 
     def answer_structured(self, question: str) -> dict[str, Any] | None:
-        parsed = parse_question(question)
+        parsed = parse_question(question, resolver=self.store.champion_alias_resolver())
         if parsed.wants_top_list:
             champions = self.store.list_top_champions(role=parsed.role, patch=parsed.patch)
             if not champions:
@@ -42,7 +42,7 @@ class HybridRetriever:
         return None
 
     def search(self, query: str, filters: dict[str, str] | None = None, limit: int = 5) -> list[dict[str, Any]]:
-        parsed = parse_question(query)
+        parsed = parse_question(query, resolver=self.store.champion_alias_resolver())
         metadata_filter = dict(filters or {})
         if parsed.champion:
             metadata_filter.setdefault("champion", parsed.champion)

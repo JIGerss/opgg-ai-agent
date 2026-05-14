@@ -14,3 +14,30 @@ def test_parse_champions_from_datadragon_payload():
     assert champions[0].tags == ["Mage", "Assassin"]
     assert champions[0].patch == "14.10.1"
     assert champions[1].id == "Syndra"
+
+
+def test_build_entity_aliases_from_multilingual_champions():
+    aliases = DataDragonAdapter.build_champion_aliases(
+        {
+            "en_US": [
+                _champion("Garen", "Garen", "The Might of Demacia"),
+                _champion("Fiora", "Fiora", "the Grand Duelist"),
+            ],
+            "zh_CN": [
+                _champion("Garen", "盖伦", "德玛西亚之力"),
+                _champion("Fiora", "菲奥娜", "无双剑姬"),
+            ],
+        }
+    )
+
+    assert any(alias.alias == "Garen" and alias.canonical_id == "Garen" and alias.locale == "en_US" for alias in aliases)
+    by_alias = {alias.alias: alias.canonical_id for alias in aliases}
+    assert by_alias["盖伦"] == "Garen"
+    assert by_alias["德玛西亚之力"] == "Garen"
+    assert by_alias["无双剑姬"] == "Fiora"
+
+
+def _champion(champion_id: str, name: str, title: str):
+    from ingestion.models import Champion
+
+    return Champion(id=champion_id, key="0", name=name, title=title, tags=[], blurb="", patch="16.10")

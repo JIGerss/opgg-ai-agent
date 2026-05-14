@@ -5,6 +5,7 @@ import sqlite3
 from pathlib import Path
 from typing import Any
 
+from entities.aliases import ChampionAliasResolver, EntityAlias, DEFAULT_CHAMPION_ALIAS_OVERLAY
 from ingestion.models import utc_now
 from ingestion.models import Champion, ChampionSnapshot, DocumentChunk, normalize_role
 
@@ -69,6 +70,15 @@ class SQLiteStore:
                     updated_at TEXT NOT NULL,
                     PRIMARY KEY (source, champion, role)
                 );
+                CREATE TABLE IF NOT EXISTS entity_aliases (
+                    entity_type TEXT NOT NULL,
+                    alias TEXT NOT NULL,
+                    canonical_id TEXT NOT NULL,
+                    locale TEXT NOT NULL,
+                    source TEXT NOT NULL,
+                    updated_at TEXT NOT NULL,
+                    PRIMARY KEY (entity_type, alias, locale, source)
+                );
                 """
             )
 
@@ -120,6 +130,57 @@ class SQLiteStore:
             )
             for row in rows
         ]
+
+    def upsert_entity_aliases(self, aliases: list[EntityAlias]) -> None:
+        with self.connect() as conn:
+            conn.executemany(
+                """
+                INSERT INTO entity_aliases (entity_type, alias, canonical_id, locale, source, updated_at)
+                VALUES (?, ?, ?, ?, ?, ?)
+                ON CONFLICT(entity_type, alias, locale, source) DO UPDATE SET
+                    canonical_id=excluded.canonical_id,
+                    updated_at=excluded.updated_at
+                """,
+                [
+                    (
+                        alias.entity_type,
+                        alias.alias,
+                        alias.canonical_id,
+                        alias.locale,
+                        alias.source,
+                        utc_now().isoformat(),
+                    )
+                    for alias in aliases
+                ],
+            )
+
+    def list_entity_aliases(self, entity_type: str = "champion") -> list[EntityAlias]:
+        with self.connect() as conn:
+            rows = conn.execute(
+                """
+                SELECT entity_type, alias, canonical_id, locale, source
+                FROM entity_aliases
+                WHERE entity_type = ?
+                ORDER BY alias
+                """,
+                (entity_type,),
+            ).fetchall()
+        return [
+            EntityAlias(
+                entity_type=row["entity_type"],
+                alias=row["alias"],
+                canonical_id=row["canonical_id"],
+                locale=row["locale"],
+                source=row["source"],
+            )
+            for row in rows
+        ]
+
+    def champion_alias_resolver(self) -> ChampionAliasResolver:
+        overlay = dict(DEFAULT_CHAMPION_ALIAS_OVERLAY)
+        for alias in self.list_entity_aliases("champion"):
+            overlay[alias.alias] = alias.canonical_id
+        return ChampionAliasResolver.from_overlay(overlay)
 
     def upsert_snapshot(self, snapshot: ChampionSnapshot) -> None:
         role = normalize_role(snapshot.role) or snapshot.role

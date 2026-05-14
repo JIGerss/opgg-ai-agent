@@ -11,6 +11,7 @@ python -m pip install -e .[dev]
 Optional environment variables:
 
 - `RIOT_API_KEY`: reserved for Riot API expansion. Data Dragon endpoints do not require it.
+- `RIOT_LOCALES`: comma-separated Data Dragon locales used to build champion aliases. Default `en_US,zh_CN`.
 - `LOL_AGENT_DATA_DIR`: default `data`.
 - `LOL_AGENT_SQLITE_PATH`: default `data/lol_meta.db`.
 - `LOL_AGENT_VECTOR_INDEX_PATH`: default `data/vector_index.json`.

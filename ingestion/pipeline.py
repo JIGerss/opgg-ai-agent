@@ -70,6 +70,11 @@ class RefreshPipeline:
                 champions = self.riot.fetch_champions()
                 self.store.upsert_champions(champions)
                 riot_count = len(champions)
+                try:
+                    champions_by_locale = self.riot.fetch_champions_by_locale(self.settings.riot_locales)
+                    self.store.upsert_entity_aliases(DataDragonAdapter.build_champion_aliases(champions_by_locale))
+                except Exception as exc:  # noqa: BLE001 - aliases are helpful, static champions are still usable.
+                    errors.append(f"riot aliases: {exc}")
             except Exception as exc:  # noqa: BLE001 - refresh reports source failures without destroying old data.
                 errors.append(f"riot: {exc}")
 

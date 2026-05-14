@@ -122,6 +122,31 @@ def test_refresh_pipeline_can_still_use_web_only_strategy(tmp_path):
     assert isinstance(pipeline.opgg, OpggAdapter)
 
 
+def test_riot_refresh_persists_multilingual_champion_aliases(tmp_path):
+    store = SQLiteStore(tmp_path / "lol.db")
+    index = LocalVectorIndex(tmp_path / "vectors.json")
+    pipeline = RefreshPipeline(Settings(), store, index, riot=FakeRiotAdapter())
+
+    result = pipeline.refresh(source="riot")
+    resolver = store.champion_alias_resolver()
+
+    assert result.riot_champions == 1
+    assert resolver.resolve("欧洛拉") == "Aurora"
+    assert resolver.resolve("迷途灵巫") == "Aurora"
+
+
+def test_riot_refresh_keeps_champions_when_alias_refresh_fails(tmp_path):
+    store = SQLiteStore(tmp_path / "lol.db")
+    index = LocalVectorIndex(tmp_path / "vectors.json")
+    pipeline = RefreshPipeline(Settings(), store, index, riot=AliasFailingRiotAdapter())
+
+    result = pipeline.refresh(source="riot")
+
+    assert result.riot_champions == 1
+    assert store.list_champions()[0].id == "Aurora"
+    assert "riot aliases:" in result.errors[0]
+
+
 class FakeOpggAdapter:
     def __init__(self, failures: set[tuple[str, str]] | None = None) -> None:
         self.failures = failures or set()
@@ -148,3 +173,19 @@ class BlockedAdapter:
 class FailingAdapter:
     def fetch_champion_snapshot(self, champion: str, role: str) -> ChampionSnapshot:
         raise RuntimeError("remote MCP unavailable")
+
+
+class FakeRiotAdapter:
+    def fetch_champions(self) -> list[Champion]:
+        return [Champion(id="Aurora", key="893", name="Aurora", title="the Witch Between Worlds", tags=[], blurb="", patch="16.10")]
+
+    def fetch_champions_by_locale(self, locales: list[str]) -> dict[str, list[Champion]]:
+        return {
+            "en_US": [Champion(id="Aurora", key="893", name="Aurora", title="the Witch Between Worlds", tags=[], blurb="", patch="16.10")],
+            "zh_CN": [Champion(id="Aurora", key="893", name="欧洛拉", title="迷途灵巫", tags=[], blurb="", patch="16.10")],
+        }
+
+
+class AliasFailingRiotAdapter(FakeRiotAdapter):
+    def fetch_champions_by_locale(self, locales: list[str]) -> dict[str, list[Champion]]:
+        raise RuntimeError("zh_CN unavailable")

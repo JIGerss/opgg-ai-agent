@@ -15,6 +15,7 @@ class Settings:
     chroma_dir: Path = Path("data/chroma")
     chroma_collection: str = "lol_meta_chunks"
     riot_api_key: str | None = None
+    riot_locales: tuple[str, ...] = ("en_US", "zh_CN")
     opgg_url_template: str = "https://www.op.gg/champions/{champion}/build/{role}"
     opgg_champion_roles: list[tuple[str, str]] | None = None
     opgg_refresh_mode: str = "manual"
@@ -45,6 +46,7 @@ class Settings:
             chroma_dir=_path_from_config(config, "LOL_AGENT_CHROMA_DIR", data_dir / "chroma", dotenv_base),
             chroma_collection=config.get("CHROMA_COLLECTION") or cls.chroma_collection,
             riot_api_key=config.get("RIOT_API_KEY"),
+            riot_locales=_parse_csv_tuple(config.get("RIOT_LOCALES"), cls.riot_locales),
             opgg_url_template=config.get("OPGG_URL_TEMPLATE") or cls.opgg_url_template,
             opgg_champion_roles=_parse_champion_roles(config.get("OPGG_CHAMPION_ROLES")),
             opgg_refresh_mode=config.get("OPGG_REFRESH_MODE") or cls.opgg_refresh_mode,
@@ -96,6 +98,13 @@ def _parse_champion_roles(raw: str | None) -> list[tuple[str, str]]:
         if separator and champion.strip() and role.strip():
             targets.append((champion.strip(), role.strip()))
     return targets
+
+
+def _parse_csv_tuple(raw: str | None, default: tuple[str, ...]) -> tuple[str, ...]:
+    if raw is None:
+        return default
+    values = tuple(item.strip() for item in raw.split(",") if item.strip())
+    return values or default
 
 
 def _parse_int(raw: str | None, default: int) -> int:

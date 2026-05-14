@@ -3,6 +3,7 @@ from datetime import UTC, datetime
 import pytest
 from langchain_core.embeddings import Embeddings
 
+from entities.aliases import EntityAlias
 from ingestion.models import (
     Build,
     Champion,
@@ -233,3 +234,21 @@ class KeywordEmbeddings(Embeddings):
             float("syndra" in lower),
             float("electrocute" in lower),
         ]
+
+
+def test_store_persists_entity_aliases_and_builds_champion_resolver(tmp_path):
+    store = SQLiteStore(tmp_path / "lol.db")
+    store.initialize()
+    store.upsert_entity_aliases(
+        [
+            EntityAlias(entity_type="champion", alias="盖伦", canonical_id="Garen", locale="zh_CN", source="datadragon"),
+            EntityAlias(entity_type="champion", alias="德玛西亚之力", canonical_id="Garen", locale="zh_CN", source="datadragon"),
+            EntityAlias(entity_type="champion", alias="Garen", canonical_id="Garen", locale="en_US", source="datadragon"),
+        ]
+    )
+
+    resolver = store.champion_alias_resolver()
+
+    assert resolver.resolve("盖伦") == "Garen"
+    assert resolver.resolve("德玛西亚之力") == "Garen"
+    assert resolver.find_champions("上单盖伦出什么") == ["Garen"]

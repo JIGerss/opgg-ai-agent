@@ -4,6 +4,7 @@ from typing import Any
 
 import httpx
 
+from entities.aliases import EntityAlias
 from .models import Champion
 
 
@@ -32,6 +33,31 @@ class DataDragonAdapter:
             )
         return sorted(champions, key=lambda champion: champion.id)
 
+    @staticmethod
+    def build_champion_aliases(champions_by_locale: dict[str, list[Champion]]) -> list[EntityAlias]:
+        aliases: list[EntityAlias] = []
+        seen: set[tuple[str, str, str, str]] = set()
+        for locale, champions in champions_by_locale.items():
+            for champion in champions:
+                for alias in [champion.id, champion.name, champion.title, champion.id.replace(" ", "")]:
+                    normalized = alias.strip()
+                    if not normalized:
+                        continue
+                    key = ("champion", normalized, locale, "datadragon")
+                    if key in seen:
+                        continue
+                    seen.add(key)
+                    aliases.append(
+                        EntityAlias(
+                            entity_type="champion",
+                            alias=normalized,
+                            canonical_id=champion.id,
+                            locale=locale,
+                            source="datadragon",
+                        )
+                    )
+        return aliases
+
     def fetch_versions(self) -> list[str]:
         response = httpx.get(f"{self.base_url}/api/versions.json", timeout=20)
         response.raise_for_status()
@@ -43,3 +69,7 @@ class DataDragonAdapter:
         response = httpx.get(url, timeout=20)
         response.raise_for_status()
         return self.parse_champions(response.json())
+
+    def fetch_champions_by_locale(self, locales: list[str] | tuple[str, ...], patch: str | None = None) -> dict[str, list[Champion]]:
+        version = patch or self.fetch_versions()[0]
+        return {locale: self.fetch_champions(patch=version, locale=locale) for locale in locales}

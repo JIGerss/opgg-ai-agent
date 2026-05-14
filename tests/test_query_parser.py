@@ -1,4 +1,6 @@
 from retrieval.query_parser import parse_question
+from ingestion.models import Champion
+from entities.aliases import ChampionAliasResolver
 
 
 def test_parse_question_recognizes_chinese_role_champion_and_build_intent():
@@ -17,3 +19,17 @@ def test_parse_question_recognizes_chinese_matchup_aliases():
     assert parsed.opponent == "Fiora"
     assert parsed.role == "top"
     assert parsed.wants_matchup is True
+
+
+def test_parse_question_can_use_datadragon_backed_alias_resolver():
+    resolver = ChampionAliasResolver.from_champions_by_locale(
+        {
+            "en_US": [Champion(id="Garen", key="86", name="Garen", title="The Might of Demacia", tags=[], blurb="", patch="16.10")],
+            "zh_CN": [Champion(id="Garen", key="86", name="盖伦", title="德玛西亚之力", tags=[], blurb="", patch="16.10")],
+        }
+    )
+
+    parsed = parse_question("德玛西亚之力上单出什么", resolver=resolver)
+
+    assert parsed.champion == "Garen"
+    assert parsed.role == "top"
