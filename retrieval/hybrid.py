@@ -50,6 +50,10 @@ class HybridRetriever:
             metadata_filter.setdefault("role", normalize_role(parsed.role) or parsed.role)
         if parsed.patch:
             metadata_filter.setdefault("patch", parsed.patch)
+        if parsed.wants_build and parsed.role and parsed.champion and not parsed.opponent:
+            metadata_filter.setdefault("section", "build")
+        elif parsed.wants_matchup and not parsed.wants_build:
+            metadata_filter.setdefault("section", "matchup")
         expand_terms = []
         if parsed.champion:
             expand_terms = [edge["target_id"] for edge in self.store.graph_neighbors("champion", parsed.champion, limit=10)]

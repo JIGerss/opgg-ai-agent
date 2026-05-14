@@ -5,7 +5,7 @@ from datetime import UTC, datetime
 from langchain_core.messages import AIMessage
 
 from config import Settings
-from ingestion.models import ChampionSnapshot, ChampionStats
+from ingestion.models import Build, ChampionSnapshot, ChampionStats
 from langchain_agent.mcp import build_local_mcp_server_config
 from langchain_agent.models import build_langchain_embeddings, normalize_openai_base_url
 from langchain_agent.tools import create_lol_langchain_tools
@@ -151,6 +151,32 @@ def test_langgraph_workflow_skips_hybrid_search_when_structured_data_matches():
 
     assert retriever.search_calls == 0
     assert answer["patch"] == "14.10"
+
+
+def test_langchain_workflow_routes_chinese_build_question_to_structured_snapshot(tmp_path):
+    store = SQLiteStore(tmp_path / "lol.db")
+    index = LocalVectorIndex(tmp_path / "vectors.json")
+    store.initialize()
+    store.upsert_snapshot(
+        ChampionSnapshot(
+            patch="16.10",
+            region="global",
+            tier="emerald_plus",
+            champion="Garen",
+            role="top",
+            fetched_at=datetime(2026, 5, 14, 7, 0, tzinfo=UTC),
+            stats=ChampionStats(win_rate=0.521, pick_rate=0.072, ban_rate=0.032, games=99881),
+            builds=[Build(items=["Stridebreaker", "Phantom Dancer"], win_rate=0.548, pick_rate=0.311)],
+        )
+    )
+    workflow = LangChainLolWorkflow(retriever=HybridRetriever(store, index), model=None)
+
+    answer = workflow.ask("上单盖伦出什么？")
+
+    assert answer["rag"]["mode"] == "structured"
+    assert answer["data"]["champion"] == "Garen"
+    assert answer["data"]["role"] == "top"
+    assert answer["data"]["builds"][0]["items"] == ["Stridebreaker", "Phantom Dancer"]
 
 
 def test_langgraph_workflow_uses_hybrid_search_for_explanatory_questions():

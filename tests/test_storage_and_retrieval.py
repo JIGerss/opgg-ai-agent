@@ -36,6 +36,22 @@ def _snapshot() -> ChampionSnapshot:
     )
 
 
+def _garen_snapshot() -> ChampionSnapshot:
+    return ChampionSnapshot(
+        patch="16.10",
+        region="global",
+        tier="emerald_plus",
+        champion="Garen",
+        role="top",
+        fetched_at=datetime(2026, 5, 14, 7, 0, tzinfo=UTC),
+        stats=ChampionStats(win_rate=0.521, pick_rate=0.072, ban_rate=0.032, games=99881),
+        builds=[Build(items=["Stridebreaker", "Phantom Dancer", "Dead Man's Plate"], win_rate=0.548, pick_rate=0.311)],
+        runes=[],
+        skills=None,
+        matchups=[Matchup(opponent="Fiora", win_rate=0.486, games=4321)],
+    )
+
+
 def test_store_upserts_snapshot_and_retriever_prefers_structured_stats(tmp_path):
     db = tmp_path / "lol.db"
     index_path = tmp_path / "vectors.json"
@@ -56,6 +72,39 @@ def test_store_upserts_snapshot_and_retriever_prefers_structured_stats(tmp_path)
     assert result["builds"][0]["items"] == ["Malignance", "Sorcerer's Shoes"]
     assert result["source"] == "opgg"
     assert result["freshness"] == "2026-05-12T07:00:00+00:00"
+
+
+def test_chinese_build_question_uses_structured_sqlite_snapshot(tmp_path):
+    store = SQLiteStore(tmp_path / "lol.db")
+    index = LocalVectorIndex(tmp_path / "vectors.json")
+    store.initialize()
+    store.upsert_snapshot(_garen_snapshot())
+    store.upsert_chunks(index.upsert_chunks_from_snapshot(_garen_snapshot()))
+
+    retriever = HybridRetriever(store, index)
+    result = retriever.answer_structured("上单盖伦出什么？")
+
+    assert result is not None
+    assert result["champion"] == "Garen"
+    assert result["role"] == "top"
+    assert result["builds"][0]["items"] == ["Stridebreaker", "Phantom Dancer", "Dead Man's Plate"]
+
+
+def test_chinese_build_search_applies_champion_role_and_build_filters(tmp_path):
+    store = SQLiteStore(tmp_path / "lol.db")
+    index = LocalVectorIndex(tmp_path / "vectors.json")
+    store.initialize()
+    store.upsert_snapshot(_snapshot())
+    store.upsert_chunks(index.upsert_chunks_from_snapshot(_snapshot()))
+    store.upsert_snapshot(_garen_snapshot())
+    store.upsert_chunks(index.upsert_chunks_from_snapshot(_garen_snapshot()))
+
+    results = HybridRetriever(store, index).search("上单盖伦出什么？", limit=3)
+
+    assert results
+    assert {result["metadata"]["champion"] for result in results} == {"Garen"}
+    assert {result["metadata"]["role"] for result in results} == {"top"}
+    assert {result["metadata"]["section"] for result in results} == {"build"}
 
 
 def test_answerer_includes_patch_source_and_freshness(tmp_path):
