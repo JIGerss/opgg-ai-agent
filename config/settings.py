@@ -28,13 +28,15 @@ class Settings:
 
     @classmethod
     def from_env(cls) -> "Settings":
-        config = _merged_env(Path(".env"))
-        data_dir = Path(config.get("LOL_AGENT_DATA_DIR") or "data")
+        dotenv_path = _find_dotenv()
+        dotenv_base = dotenv_path.parent
+        config = _merged_env(dotenv_path)
+        data_dir = _path_from_config(config, "LOL_AGENT_DATA_DIR", "data", dotenv_base)
         return cls(
             data_dir=data_dir,
-            sqlite_path=Path(config.get("LOL_AGENT_SQLITE_PATH") or str(data_dir / "lol_meta.db")),
-            vector_index_path=Path(config.get("LOL_AGENT_VECTOR_INDEX_PATH") or str(data_dir / "vector_index.json")),
-            chroma_dir=Path(config.get("LOL_AGENT_CHROMA_DIR") or str(data_dir / "chroma")),
+            sqlite_path=_path_from_config(config, "LOL_AGENT_SQLITE_PATH", data_dir / "lol_meta.db", dotenv_base),
+            vector_index_path=_path_from_config(config, "LOL_AGENT_VECTOR_INDEX_PATH", data_dir / "vector_index.json", dotenv_base),
+            chroma_dir=_path_from_config(config, "LOL_AGENT_CHROMA_DIR", data_dir / "chroma", dotenv_base),
             chroma_collection=config.get("CHROMA_COLLECTION") or cls.chroma_collection,
             riot_api_key=config.get("RIOT_API_KEY"),
             opgg_url_template=config.get("OPGG_URL_TEMPLATE") or cls.opgg_url_template,
@@ -50,9 +52,29 @@ class Settings:
         )
 
 
+def _find_dotenv() -> Path:
+    explicit = os.environ.get("LOL_AGENT_ENV_FILE")
+    if explicit:
+        return Path(explicit).expanduser().resolve()
+
+    cwd_dotenv = Path.cwd() / ".env"
+    if cwd_dotenv.exists():
+        return cwd_dotenv.resolve()
+
+    return Path(__file__).resolve().parents[1] / ".env"
+
+
 def _merged_env(dotenv_path: Path) -> dict[str, str]:
     dotenv_config = {key: value for key, value in dotenv_values(dotenv_path).items() if value is not None}
     return {**dotenv_config, **os.environ}
+
+
+def _path_from_config(config: dict[str, str], key: str, default: str | Path, dotenv_base: Path) -> Path:
+    raw = config.get(key)
+    path = Path(raw) if raw else Path(default)
+    if path.is_absolute() or key in os.environ:
+        return path
+    return dotenv_base / path
 
 
 def _parse_champion_roles(raw: str | None) -> list[tuple[str, str]]:
