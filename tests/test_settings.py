@@ -19,6 +19,7 @@ def test_settings_loads_project_dotenv_without_setting_os_environment(tmp_path, 
                 "OPGG_CHAMPION_ROLES=Ahri:mid,Aatrox:top",
                 "OPGG_REFRESH_MODE=popular",
                 "OPGG_MAX_TARGETS=12",
+                "OPGG_DATA_SOURCE=web_then_mcp",
                 "OPENAI_MODEL=local-meta-model",
                 "OPENAI_EMBEDDING_BASE_URL=http://127.0.0.1:8000/v1",
                 "OPENAI_EMBEDDING_API_KEY=local-bge-key",
@@ -38,6 +39,7 @@ def test_settings_loads_project_dotenv_without_setting_os_environment(tmp_path, 
     assert settings.opgg_champion_roles == [("Ahri", "mid"), ("Aatrox", "top")]
     assert settings.opgg_refresh_mode == "popular"
     assert settings.opgg_max_targets == 12
+    assert settings.opgg_data_source == "web_then_mcp"
     assert settings.openai_model == "local-meta-model"
     assert settings.openai_embedding_base_url == "http://127.0.0.1:8000/v1"
     assert settings.openai_embedding_api_key == "local-bge-key"
@@ -107,3 +109,14 @@ def test_bge_m3_embedding_config_defaults_dummy_key_for_local_services(tmp_path,
     assert settings.openai_embedding_base_url == "http://127.0.0.1:8000/v1/embeddings"
     assert settings.openai_embedding_api_key == "dummy"
     assert settings.openai_embedding_model == "bge-m3"
+
+
+def test_opgg_data_source_defaults_to_mcp(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.delenv("LOL_AGENT_ENV_FILE", raising=False)
+    monkeypatch.delenv("OPGG_DATA_SOURCE", raising=False)
+    (tmp_path / ".env").write_text("", encoding="utf-8")
+
+    settings = Settings.from_env()
+
+    assert settings.opgg_data_source == "mcp"

@@ -22,6 +22,10 @@ Optional environment variables:
 - `OPGG_MAX_TARGETS`: caps OP.GG batch refresh targets. Default `30`.
 - `OPGG_TIER`: default `emerald_plus`.
 - `OPGG_REGION`: default `global`.
+- `OPGG_DATA_SOURCE`: `mcp`, `web`, or `web_then_mcp`. Default `mcp` uses the OP.GG MCP endpoint as the primary data source and avoids hitting WAF-protected champion pages during refresh.
+- `OPGG_MCP_URL`: default `https://mcp-api.op.gg/mcp`.
+- `OPGG_MCP_LANG`: default `zh_CN`.
+- `OPGG_MCP_ENABLED`: default `true`. Set `false` only when using `OPGG_DATA_SOURCE=web`.
 - `OPENAI_API_KEY`: enables model-generated wording for `ask_lol_meta`.
 - `OPENAI_MODEL`: required with `OPENAI_API_KEY`, for example an OpenAI model or compatible provider model name.
 - `OPENAI_BASE_URL`: optional OpenAI-compatible chat API base URL. Defaults to `https://api.openai.com/v1`. A full `/chat/completions` endpoint also works.

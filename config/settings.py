@@ -24,6 +24,7 @@ class Settings:
     opgg_mcp_url: str = "https://mcp-api.op.gg/mcp"
     opgg_mcp_lang: str = "zh_CN"
     opgg_mcp_enabled: bool = True
+    opgg_data_source: str = "mcp"
     openai_api_key: str | None = None
     openai_base_url: str | None = None
     openai_model: str | None = None
@@ -53,6 +54,7 @@ class Settings:
             opgg_mcp_url=config.get("OPGG_MCP_URL") or cls.opgg_mcp_url,
             opgg_mcp_lang=config.get("OPGG_MCP_LANG") or cls.opgg_mcp_lang,
             opgg_mcp_enabled=_parse_bool(config.get("OPGG_MCP_ENABLED"), cls.opgg_mcp_enabled),
+            opgg_data_source=_parse_opgg_data_source(config.get("OPGG_DATA_SOURCE") or cls.opgg_data_source),
             openai_api_key=config.get("OPENAI_API_KEY"),
             openai_base_url=config.get("OPENAI_BASE_URL"),
             openai_model=config.get("OPENAI_MODEL"),
@@ -107,3 +109,8 @@ def _parse_bool(raw: str | None, default: bool) -> bool:
     if raw is None:
         return default
     return raw.strip().lower() not in {"0", "false", "no", "off"}
+
+
+def _parse_opgg_data_source(raw: str) -> str:
+    value = raw.strip().lower().replace("-", "_")
+    return value if value in {"mcp", "web", "web_then_mcp"} else "mcp"

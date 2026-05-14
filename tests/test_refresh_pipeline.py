@@ -4,7 +4,7 @@ from datetime import UTC, datetime
 
 from config import Settings
 from ingestion.models import Champion, ChampionSnapshot, ChampionStats
-from ingestion.opgg import OpggFallbackAdapter, OpggWebBlockedError
+from ingestion.opgg import OpggAdapter, OpggFallbackAdapter, OpggMcpAdapter, OpggWebBlockedError
 from ingestion.pipeline import RefreshPipeline
 from ingestion.targets import resolve_opgg_targets
 from storage.sqlite_store import SQLiteStore
@@ -100,6 +100,26 @@ def test_refresh_pipeline_records_clear_message_when_web_and_mcp_fail(tmp_path):
     assert "MCP fallback failed" in result.errors[0]
     assert status["attempts"][0]["status"] == "failed"
     assert "MCP fallback failed" in status["attempts"][0]["message"]
+
+
+def test_refresh_pipeline_uses_mcp_as_default_opgg_data_source(tmp_path):
+    pipeline = RefreshPipeline(Settings(), SQLiteStore(tmp_path / "lol.db"), LocalVectorIndex(tmp_path / "vectors.json"))
+
+    assert isinstance(pipeline.opgg, OpggMcpAdapter)
+
+
+def test_refresh_pipeline_can_still_use_web_then_mcp_fallback_strategy(tmp_path):
+    settings = Settings(opgg_data_source="web_then_mcp")
+    pipeline = RefreshPipeline(settings, SQLiteStore(tmp_path / "lol.db"), LocalVectorIndex(tmp_path / "vectors.json"))
+
+    assert isinstance(pipeline.opgg, OpggFallbackAdapter)
+
+
+def test_refresh_pipeline_can_still_use_web_only_strategy(tmp_path):
+    settings = Settings(opgg_data_source="web")
+    pipeline = RefreshPipeline(settings, SQLiteStore(tmp_path / "lol.db"), LocalVectorIndex(tmp_path / "vectors.json"))
+
+    assert isinstance(pipeline.opgg, OpggAdapter)
 
 
 class FakeOpggAdapter:

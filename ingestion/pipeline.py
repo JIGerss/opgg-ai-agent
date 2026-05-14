@@ -115,9 +115,12 @@ class RefreshPipeline:
     @staticmethod
     def _build_opgg_adapter(settings: Settings) -> OpggSnapshotAdapter:
         web_adapter = OpggAdapter(settings.opgg_url_template)
-        if not settings.opgg_mcp_enabled:
+        mcp_adapter = OpggMcpAdapter(url=settings.opgg_mcp_url, lang=settings.opgg_mcp_lang)
+        if settings.opgg_data_source == "mcp" and settings.opgg_mcp_enabled:
+            return mcp_adapter
+        if settings.opgg_data_source == "web" or not settings.opgg_mcp_enabled:
             return web_adapter
         return OpggFallbackAdapter(
             web_adapter,
-            OpggMcpAdapter(url=settings.opgg_mcp_url, lang=settings.opgg_mcp_lang),
+            mcp_adapter,
         )
