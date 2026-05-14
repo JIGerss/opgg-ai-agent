@@ -108,6 +108,8 @@ def test_handle_chat_input_calls_ask_and_prints_metadata():
     assert "=== RAG CONTEXT ===" in rendered
     assert "mode: structured" in rendered
     assert '"champion": "Ahri"' in rendered
+    assert rendered.index("=== RAG CONTEXT ===") < rendered.index("=== METADATA ===")
+    assert rendered.index("=== METADATA ===") < rendered.index("=== LLM OUTPUT ===")
     assert "=== LLM INPUT ===" not in rendered
     assert "=== RAW JSON ===" not in rendered
     assert '"system_prompt": "Use local data."' not in rendered

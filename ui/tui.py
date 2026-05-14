@@ -175,15 +175,6 @@ def _print_result(result: dict[str, Any], output: TextIO) -> None:
 
 
 def _print_chat_result(result: dict[str, Any], output: TextIO) -> None:
-    _print_section("LLM OUTPUT", output)
-    output.write("answer:\n")
-    output.write(f"{result['answer']}\n")
-    if result.get("error"):
-        output.write(f"{result['error']}: {result.get('message', '')}\n")
-
-    _print_section("METADATA", output)
-    _print_metadata(result, output)
-
     _print_section("RAG CONTEXT", output)
     rag = result.get("rag") or {}
     if rag:
@@ -193,6 +184,15 @@ def _print_chat_result(result: dict[str, Any], output: TextIO) -> None:
         _print_chunk_summary(data, output)
         output.write(json.dumps(data, ensure_ascii=False, indent=2, sort_keys=True))
         output.write("\n")
+
+    _print_section("METADATA", output)
+    _print_metadata(result, output)
+
+    _print_section("LLM OUTPUT", output)
+    output.write("answer:\n")
+    output.write(f"{result['answer']}\n")
+    if result.get("error"):
+        output.write(f"{result['error']}: {result.get('message', '')}\n")
 
 
 def _print_search_result(result: dict[str, Any], output: TextIO) -> None:
