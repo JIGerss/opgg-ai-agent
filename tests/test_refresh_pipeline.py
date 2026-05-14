@@ -4,6 +4,7 @@ from datetime import UTC, datetime
 
 from config import Settings
 from ingestion.models import Champion, ChampionSnapshot, ChampionStats
+from ingestion.opgg import OpggFallbackAdapter, OpggWebBlockedError
 from ingestion.pipeline import RefreshPipeline
 from ingestion.targets import resolve_opgg_targets
 from storage.sqlite_store import SQLiteStore
@@ -66,6 +67,41 @@ def test_refresh_pipeline_records_success_and_failure_attempts(tmp_path):
     ]
 
 
+def test_refresh_pipeline_records_success_when_opgg_web_falls_back_to_mcp(tmp_path):
+    store = SQLiteStore(tmp_path / "lol.db")
+    index = LocalVectorIndex(tmp_path / "vectors.json")
+    settings = Settings(opgg_champion_roles=[("Ahri", "mid")])
+    opgg = OpggFallbackAdapter(BlockedAdapter(), FakeOpggAdapter())
+    pipeline = RefreshPipeline(settings, store, index, opgg=opgg)
+
+    result = pipeline.refresh(source="opgg")
+    status = store.refresh_status()
+    snapshot = store.latest_snapshot(champion="Ahri", role="mid")
+
+    assert result.opgg_snapshots == 1
+    assert result.opgg_failures == 0
+    assert status["summary"] == {"success": 1}
+    assert snapshot["source"] == "opgg"
+
+
+def test_refresh_pipeline_records_clear_message_when_web_and_mcp_fail(tmp_path):
+    store = SQLiteStore(tmp_path / "lol.db")
+    index = LocalVectorIndex(tmp_path / "vectors.json")
+    settings = Settings(opgg_champion_roles=[("Ahri", "mid")])
+    opgg = OpggFallbackAdapter(BlockedAdapter(), FailingAdapter())
+    pipeline = RefreshPipeline(settings, store, index, opgg=opgg)
+
+    result = pipeline.refresh(source="opgg")
+    status = store.refresh_status()
+
+    assert result.opgg_snapshots == 0
+    assert result.opgg_failures == 1
+    assert "CloudFront WAF" in result.errors[0]
+    assert "MCP fallback failed" in result.errors[0]
+    assert status["attempts"][0]["status"] == "failed"
+    assert "MCP fallback failed" in status["attempts"][0]["message"]
+
+
 class FakeOpggAdapter:
     def __init__(self, failures: set[tuple[str, str]] | None = None) -> None:
         self.failures = failures or set()
@@ -82,3 +118,13 @@ class FakeOpggAdapter:
             fetched_at=datetime(2026, 5, 12, 7, 0, tzinfo=UTC),
             stats=ChampionStats(win_rate=0.51, pick_rate=0.1, ban_rate=0.03, games=1000),
         )
+
+
+class BlockedAdapter:
+    def fetch_champion_snapshot(self, champion: str, role: str) -> ChampionSnapshot:
+        raise OpggWebBlockedError("OP.GG web fetch blocked by CloudFront WAF")
+
+
+class FailingAdapter:
+    def fetch_champion_snapshot(self, champion: str, role: str) -> ChampionSnapshot:
+        raise RuntimeError("remote MCP unavailable")

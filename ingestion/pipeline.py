@@ -6,7 +6,7 @@ from config import Settings
 from storage.sqlite_store import SQLiteStore
 from storage.vector_index import LocalVectorIndex
 
-from .opgg import OpggAdapter
+from .opgg import OpggAdapter, OpggFallbackAdapter, OpggMcpAdapter, OpggSnapshotAdapter
 from .riot import DataDragonAdapter
 from .targets import resolve_opgg_targets
 
@@ -38,13 +38,13 @@ class RefreshPipeline:
         store: SQLiteStore,
         vector_index: LocalVectorIndex,
         riot: DataDragonAdapter | None = None,
-        opgg: OpggAdapter | None = None,
+        opgg: OpggSnapshotAdapter | None = None,
     ) -> None:
         self.settings = settings
         self.store = store
         self.vector_index = vector_index
         self.riot = riot or DataDragonAdapter()
-        self.opgg = opgg or OpggAdapter(settings.opgg_url_template)
+        self.opgg = opgg or self._build_opgg_adapter(settings)
 
     def refresh(
         self,
@@ -110,4 +110,14 @@ class RefreshPipeline:
             opgg_snapshots=opgg_count,
             opgg_failures=opgg_failures,
             errors=errors,
+        )
+
+    @staticmethod
+    def _build_opgg_adapter(settings: Settings) -> OpggSnapshotAdapter:
+        web_adapter = OpggAdapter(settings.opgg_url_template)
+        if not settings.opgg_mcp_enabled:
+            return web_adapter
+        return OpggFallbackAdapter(
+            web_adapter,
+            OpggMcpAdapter(url=settings.opgg_mcp_url, lang=settings.opgg_mcp_lang),
         )

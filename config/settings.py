@@ -21,6 +21,9 @@ class Settings:
     opgg_max_targets: int = 30
     opgg_tier: str = "emerald_plus"
     opgg_region: str = "global"
+    opgg_mcp_url: str = "https://mcp-api.op.gg/mcp"
+    opgg_mcp_lang: str = "zh_CN"
+    opgg_mcp_enabled: bool = True
     openai_api_key: str | None = None
     openai_base_url: str | None = None
     openai_model: str | None = None
@@ -47,6 +50,9 @@ class Settings:
             opgg_max_targets=_parse_int(config.get("OPGG_MAX_TARGETS"), cls.opgg_max_targets),
             opgg_tier=config.get("OPGG_TIER") or cls.opgg_tier,
             opgg_region=config.get("OPGG_REGION") or cls.opgg_region,
+            opgg_mcp_url=config.get("OPGG_MCP_URL") or cls.opgg_mcp_url,
+            opgg_mcp_lang=config.get("OPGG_MCP_LANG") or cls.opgg_mcp_lang,
+            opgg_mcp_enabled=_parse_bool(config.get("OPGG_MCP_ENABLED"), cls.opgg_mcp_enabled),
             openai_api_key=config.get("OPENAI_API_KEY"),
             openai_base_url=config.get("OPENAI_BASE_URL"),
             openai_model=config.get("OPENAI_MODEL"),
@@ -95,3 +101,9 @@ def _parse_int(raw: str | None, default: int) -> int:
         return int(raw) if raw is not None else default
     except ValueError:
         return default
+
+
+def _parse_bool(raw: str | None, default: bool) -> bool:
+    if raw is None:
+        return default
+    return raw.strip().lower() not in {"0", "false", "no", "off"}
