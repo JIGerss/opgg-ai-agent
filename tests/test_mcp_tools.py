@@ -76,6 +76,38 @@ def test_mcp_tool_rebuild_vector_index_indexes_sqlite_chunks(tmp_path):
     assert result["embedding_model"] == "configured"
 
 
+def test_mcp_tool_rebuild_vector_index_regenerates_chunks_from_snapshots(tmp_path):
+    store = SQLiteStore(tmp_path / "lol.db")
+    index = LocalVectorIndex(
+        tmp_path / "vectors.json",
+        chroma_dir=tmp_path / "chroma",
+        collection_name="mcp_rebuild_from_snapshots",
+        embeddings=KeywordEmbeddings(),
+    )
+    store.initialize()
+    store.upsert_snapshot(
+        ChampionSnapshot(
+            patch="14.10",
+            region="global",
+            tier="emerald_plus",
+            champion="Ahri",
+            role="mid",
+            fetched_at=datetime(2026, 5, 12, 7, 0, tzinfo=UTC),
+            stats=ChampionStats(win_rate=0.518, pick_rate=0.094, ban_rate=0.071, games=186543),
+            builds=[Build(items=["Malignance"], win_rate=0.541, pick_rate=0.284)],
+        )
+    )
+    tools = LolTools(store=store, vector_index=index, settings=Settings())
+
+    result = tools.rebuild_vector_index()
+    chunks = store.search_chunks(limit=10)
+
+    assert result["indexed_chunks"] == 2
+    assert result["chunks_available"] == 2
+    assert any("胜率 51.8%" in chunk.text for chunk in chunks)
+    assert any("推荐出装 #1" in chunk.text for chunk in chunks)
+
+
 class KeywordEmbeddings:
     def embed_documents(self, texts: list[str]) -> list[list[float]]:
         return [self._embed(text) for text in texts]

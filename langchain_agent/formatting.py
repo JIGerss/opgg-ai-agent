@@ -6,20 +6,30 @@ from typing import Any
 def summarize_structured(data: dict[str, Any]) -> str:
     if "matchup" in data:
         rate = data["matchup"]["win_rate"]
-        return f"{data['champion']} {data['role']} versus {data['opponent']} has a {rate:.1%} win rate."
+        return (
+            f"{data['champion']} {data['role']} 对线 {data['opponent']} 的胜率是 {rate:.1%}。"
+            f"数据版本 {data.get('patch')}，来源 {data.get('source')}，更新时间 {data.get('freshness')}。"
+        )
     if data.get("type") == "top_champions":
         names = ", ".join(item["champion"] for item in data["champions"])
-        return f"Top champions by win rate: {names}."
+        return (
+            f"按胜率排序的强势英雄：{names}。"
+            f"数据版本 {data.get('patch')}，来源 {data.get('source')}，更新时间 {data.get('freshness')}。"
+        )
     stats = data.get("stats") or {}
     build_text = ""
     if data.get("builds"):
-        build_text = f" Recommended build: {', '.join(data['builds'][0]['items'])}."
-    return f"{data['champion']} {data['role']} has a {stats.get('win_rate', 0):.1%} win rate.{build_text}"
+        build_text = f" 推荐出装：{', '.join(data['builds'][0]['items'])}。"
+    return (
+        f"{data['champion']} {data['role']} 在版本 {data.get('patch')} 的胜率是 "
+        f"{stats.get('win_rate', 0):.1%}。{build_text}"
+        f"数据来源 {data.get('source')}，更新时间 {data.get('freshness')}。"
+    )
 
 
 def summarize_chunks(question: str, chunks: list[dict[str, Any]]) -> str:
     if not chunks:
-        return f"No exact structured data was found for: {question}. Returning latest available metadata only."
+        return f"没有找到与“{question}”精确匹配的本地结构化数据；请先刷新数据或放宽英雄、位置、版本筛选。"
     return " ".join(chunk["text"] for chunk in chunks[:3])
 
 

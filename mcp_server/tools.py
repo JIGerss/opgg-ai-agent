@@ -1,8 +1,11 @@
 from __future__ import annotations
 
+from datetime import datetime
 from typing import Any
 
 from config import Settings
+from ingestion.chunker import build_chunks_for_snapshot
+from ingestion.models import Build, ChampionSnapshot, ChampionStats, Matchup, RuneSet, SkillOrder
 from ingestion.pipeline import RefreshPipeline
 from langchain_agent.models import build_langchain_chat_model, build_langchain_embeddings
 from langchain_agent.workflow import LangChainLolWorkflow
@@ -38,7 +41,9 @@ class LolTools:
         return payload
 
     def rebuild_vector_index(self) -> dict[str, Any]:
-        chunks = self.store.search_chunks(limit=100000)
+        chunks = self._regenerate_chunks_from_snapshots() or self.store.search_chunks(limit=100000)
+        if chunks:
+            self.vector_index.upsert(chunks)
         result = self.vector_index.rebuild_chroma(chunks)
         result["embedding_model"] = self.settings.openai_embedding_model or ("configured" if self.vector_index.embeddings else None)
         result["chunks_available"] = len(chunks)
@@ -80,6 +85,15 @@ class LolTools:
     def search_lol_knowledge(self, query: str, filters: dict[str, str] | None = None) -> dict[str, Any]:
         return {"query": query, "filters": filters or {}, "chunks": self.retriever.search(query, filters=filters)}
 
+    def _regenerate_chunks_from_snapshots(self) -> list[Any]:
+        snapshots = self.store.list_snapshots(limit=100000)
+        chunks = []
+        for snapshot in snapshots:
+            chunks.extend(build_chunks_for_snapshot(_snapshot_from_dict(snapshot)))
+        if chunks:
+            self.store.upsert_chunks(chunks)
+        return chunks
+
 
 def _not_found(kind: str, **kwargs: Any) -> dict[str, Any]:
     return {
@@ -88,3 +102,22 @@ def _not_found(kind: str, **kwargs: Any) -> dict[str, Any]:
         "query": kwargs,
         "message": "No matching local snapshot is available. Run refresh_data or loosen filters.",
     }
+
+
+def _snapshot_from_dict(data: dict[str, Any]) -> ChampionSnapshot:
+    stats = data.get("stats")
+    skills = data.get("skills")
+    return ChampionSnapshot(
+        patch=data["patch"],
+        region=data["region"],
+        tier=data["tier"],
+        champion=data["champion"],
+        role=data["role"],
+        fetched_at=datetime.fromisoformat(data["freshness"]),
+        stats=ChampionStats(**stats) if stats else None,
+        builds=[Build(**build) for build in data.get("builds", [])],
+        runes=[RuneSet(**rune) for rune in data.get("runes", [])],
+        skills=SkillOrder(**skills) if skills else None,
+        matchups=[Matchup(**matchup) for matchup in data.get("matchups", [])],
+        source=data["source"],
+    )

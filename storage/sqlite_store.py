@@ -166,6 +166,18 @@ class SQLiteStore:
             ).fetchone()
         return self._snapshot_row_to_dict(row) if row else None
 
+    def list_snapshots(self, limit: int = 100000) -> list[dict[str, Any]]:
+        with self.connect() as conn:
+            rows = conn.execute(
+                """
+                SELECT * FROM champion_snapshots
+                ORDER BY patch DESC, fetched_at DESC
+                LIMIT ?
+                """,
+                (limit,),
+            ).fetchall()
+        return [self._snapshot_row_to_dict(row) for row in rows]
+
     def get_matchup(self, champion: str, opponent: str, role: str, patch: str | None = None) -> dict[str, Any] | None:
         snapshot = self.latest_snapshot(champion=champion, role=role, patch=patch)
         if not snapshot:

@@ -91,6 +91,17 @@ def test_bm25_retriever_scores_and_filters_sqlite_chunks(tmp_path):
     assert results[0]["metadata"]["score"] > 0
 
 
+def test_chunks_use_chinese_user_facing_text():
+    chunks = build_chunks_for_snapshot(_snapshot())
+    by_section = {chunk.metadata["section"]: chunk.text for chunk in chunks}
+
+    assert "胜率 51.8%" in by_section["stats"]
+    assert "推荐出装 #1" in by_section["build"]
+    assert "符文页 #1" in by_section["runes"]
+    assert "技能顺序" in by_section["skills"]
+    assert "对线 Syndra" in by_section["matchup"]
+
+
 def test_hybrid_retriever_fuses_bm25_vector_and_graph_expansion(tmp_path):
     store = SQLiteStore(tmp_path / "lol.db")
     index = LocalVectorIndex(tmp_path / "vectors.json")

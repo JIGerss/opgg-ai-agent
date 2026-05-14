@@ -94,6 +94,8 @@ def test_langchain_workflow_uses_model_and_preserves_answer_schema(tmp_path):
     assert answer["freshness"] == "2026-05-12T07:00:00+00:00"
     assert answer["generation"] == {"used": True, "provider": "langchain"}
     assert "Local data JSON" in model.messages[0][1].content
+    assert "默认使用中文回答" in model.messages[0][0].content
+    assert "emerald_plus 表示翡翠及以上" in model.messages[0][0].content
 
 
 def test_langchain_workflow_falls_back_without_model(tmp_path):
@@ -103,6 +105,8 @@ def test_langchain_workflow_falls_back_without_model(tmp_path):
     answer = workflow.ask("Ahri mid 胜率怎么样")
 
     assert "51.8%" in answer["answer"]
+    assert "胜率" in answer["answer"]
+    assert "版本 14.10" in answer["answer"]
     assert answer["generation"] == {"used": False, "provider": "langchain"}
 
 
@@ -153,7 +157,7 @@ def test_langgraph_workflow_uses_hybrid_search_for_explanatory_questions():
             return [
                 {
                     "id": "14.10:Ahri:mid:build:0",
-                    "text": "Ahri mid recommended build #1: Malignance.",
+                    "text": "Ahri mid 推荐出装 #1：Malignance。",
                     "metadata": {
                         "patch": "14.10",
                         "source": "opgg",
@@ -172,6 +176,7 @@ def test_langgraph_workflow_uses_hybrid_search_for_explanatory_questions():
 
     assert retriever.search_calls == 1
     assert answer["data"]["chunks"][0]["metadata"]["retrieval"] == "bm25"
+    assert "推荐出装" in answer["answer"]
     assert answer["patch"] == "14.10"
 
 

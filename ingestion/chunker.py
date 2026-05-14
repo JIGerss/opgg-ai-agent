@@ -10,9 +10,9 @@ def build_chunks_for_snapshot(snapshot: ChampionSnapshot) -> list[DocumentChunk]
             _chunk(
                 snapshot,
                 "stats",
-                f"{snapshot.champion} {snapshot.role} on patch {snapshot.patch}: "
-                f"win rate {snapshot.stats.win_rate:.1%}, pick rate {snapshot.stats.pick_rate:.1%}, "
-                f"ban rate {snapshot.stats.ban_rate:.1%}, games {snapshot.stats.games}.",
+                f"{snapshot.champion} {snapshot.role} 在版本 {snapshot.patch}："
+                f"胜率 {snapshot.stats.win_rate:.1%}，登场率 {snapshot.stats.pick_rate:.1%}，"
+                f"禁用率 {snapshot.stats.ban_rate:.1%}，样本 {snapshot.stats.games} 场。",
             )
         )
     for index, build in enumerate(snapshot.builds):
@@ -20,8 +20,8 @@ def build_chunks_for_snapshot(snapshot: ChampionSnapshot) -> list[DocumentChunk]
             _chunk(
                 snapshot,
                 "build",
-                f"{snapshot.champion} {snapshot.role} recommended build #{index + 1}: "
-                f"{', '.join(build.items)}. Win rate {build.win_rate:.1%}, pick rate {build.pick_rate:.1%}.",
+                f"{snapshot.champion} {snapshot.role} 推荐出装 #{index + 1}："
+                f"{', '.join(build.items)}。胜率 {build.win_rate:.1%}，登场率 {build.pick_rate:.1%}。",
                 suffix=str(index),
             )
         )
@@ -30,8 +30,8 @@ def build_chunks_for_snapshot(snapshot: ChampionSnapshot) -> list[DocumentChunk]
             _chunk(
                 snapshot,
                 "runes",
-                f"{snapshot.champion} {snapshot.role} rune page #{index + 1}: {rune.keystone} in {rune.primary} "
-                f"with {rune.secondary}. Win rate {rune.win_rate:.1%}, pick rate {rune.pick_rate:.1%}.",
+                f"{snapshot.champion} {snapshot.role} 符文页 #{index + 1}：主系 {rune.primary}，"
+                f"基石 {rune.keystone}，副系 {rune.secondary}。胜率 {rune.win_rate:.1%}，登场率 {rune.pick_rate:.1%}。",
                 suffix=str(index),
             )
         )
@@ -40,8 +40,8 @@ def build_chunks_for_snapshot(snapshot: ChampionSnapshot) -> list[DocumentChunk]
             _chunk(
                 snapshot,
                 "skills",
-                f"{snapshot.champion} {snapshot.role} skill order: {' > '.join(snapshot.skills.order)}. "
-                f"Win rate {snapshot.skills.win_rate:.1%}, pick rate {snapshot.skills.pick_rate:.1%}.",
+                f"{snapshot.champion} {snapshot.role} 技能顺序：{' > '.join(snapshot.skills.order)}。"
+                f"胜率 {snapshot.skills.win_rate:.1%}，登场率 {snapshot.skills.pick_rate:.1%}。",
             )
         )
     for matchup in snapshot.matchups:
@@ -49,8 +49,8 @@ def build_chunks_for_snapshot(snapshot: ChampionSnapshot) -> list[DocumentChunk]
             _chunk(
                 snapshot,
                 "matchup",
-                f"{snapshot.champion} {snapshot.role} versus {matchup.opponent}: "
-                f"win rate {matchup.win_rate:.1%} over {matchup.games} games.",
+                f"{snapshot.champion} {snapshot.role} 对线 {matchup.opponent}："
+                f"胜率 {matchup.win_rate:.1%}，样本 {matchup.games} 场。",
                 opponent=matchup.opponent,
             )
         )

@@ -99,9 +99,10 @@ class LangChainLolWorkflow:
         messages = [
             SystemMessage(
                 content=(
-                    "You answer League of Legends meta questions from supplied local data only. "
-                    "Always mention patch/source/freshness when available. "
-                    "If data is missing, say what is missing instead of guessing."
+                    "你只根据提供的本地数据回答英雄联盟版本与英雄强度问题，默认使用中文回答。"
+                    "当 patch/source/freshness 可用时必须说明版本、数据来源和更新时间。"
+                    "分段口径必须准确翻译：emerald_plus 表示翡翠及以上，global 表示全球。"
+                    "如果数据缺失，直接说明缺少什么，不要猜测。"
                 )
             ),
             HumanMessage(
