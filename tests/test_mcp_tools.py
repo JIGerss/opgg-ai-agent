@@ -108,6 +108,20 @@ def test_mcp_tool_rebuild_vector_index_regenerates_chunks_from_snapshots(tmp_pat
     assert any("推荐出装 #1" in chunk.text for chunk in chunks)
 
 
+def test_mcp_tool_refresh_status_returns_attempt_summary(tmp_path):
+    store = SQLiteStore(tmp_path / "lol.db")
+    index = LocalVectorIndex(tmp_path / "vectors.json")
+    store.initialize()
+    store.record_refresh_attempt("opgg", "Ahri", "mid", "success", patch="14.10")
+    store.record_refresh_attempt("opgg", "Aatrox", "top", "failed", message="blocked")
+    tools = LolTools(store=store, vector_index=index, settings=Settings())
+
+    status = tools.refresh_status()
+
+    assert status["summary"] == {"success": 1, "failed": 1}
+    assert [attempt["status"] for attempt in status["attempts"]] == ["success", "failed"]
+
+
 class KeywordEmbeddings:
     def embed_documents(self, texts: list[str]) -> list[list[float]]:
         return [self._embed(text) for text in texts]

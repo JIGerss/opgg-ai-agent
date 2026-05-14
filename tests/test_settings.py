@@ -17,6 +17,8 @@ def test_settings_loads_project_dotenv_without_setting_os_environment(tmp_path, 
                 "LOL_AGENT_DATA_DIR=.local-data",
                 "OPGG_TIER=diamond_plus",
                 "OPGG_CHAMPION_ROLES=Ahri:mid,Aatrox:top",
+                "OPGG_REFRESH_MODE=popular",
+                "OPGG_MAX_TARGETS=12",
                 "OPENAI_MODEL=local-meta-model",
                 "OPENAI_EMBEDDING_BASE_URL=http://127.0.0.1:8000/v1",
                 "OPENAI_EMBEDDING_API_KEY=local-bge-key",
@@ -34,6 +36,8 @@ def test_settings_loads_project_dotenv_without_setting_os_environment(tmp_path, 
     assert settings.sqlite_path == tmp_path / ".local-data/lol_meta.db"
     assert settings.opgg_tier == "diamond_plus"
     assert settings.opgg_champion_roles == [("Ahri", "mid"), ("Aatrox", "top")]
+    assert settings.opgg_refresh_mode == "popular"
+    assert settings.opgg_max_targets == 12
     assert settings.openai_model == "local-meta-model"
     assert settings.openai_embedding_base_url == "http://127.0.0.1:8000/v1"
     assert settings.openai_embedding_api_key == "local-bge-key"

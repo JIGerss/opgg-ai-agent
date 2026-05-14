@@ -33,12 +33,15 @@ class LolTools:
         self.retriever = HybridRetriever(self.store, self.vector_index)
         self.answerer = LangChainLolWorkflow(self.retriever, model=build_langchain_chat_model(self.settings))
 
-    def refresh_data(self, source: str = "all") -> dict[str, Any]:
+    def refresh_data(self, source: str = "all", mode: str | None = None, limit: int | None = None) -> dict[str, Any]:
         pipeline = RefreshPipeline(self.settings, self.store, self.vector_index)
-        result = pipeline.refresh(source=source)
+        result = pipeline.refresh(source=source, mode=mode, limit=limit)
         payload = result.to_dict()
         payload["freshness_policy"] = "Old successful snapshots are retained when a refresh source fails."
         return payload
+
+    def refresh_status(self) -> dict[str, Any]:
+        return self.store.refresh_status()
 
     def rebuild_vector_index(self) -> dict[str, Any]:
         chunks = self._regenerate_chunks_from_snapshots() or self.store.search_chunks(limit=100000)

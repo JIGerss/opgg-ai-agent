@@ -5,6 +5,7 @@ import sqlite3
 from pathlib import Path
 from typing import Any
 
+from ingestion.models import utc_now
 from ingestion.models import Champion, ChampionSnapshot, DocumentChunk, normalize_role
 
 
@@ -58,6 +59,16 @@ class SQLiteStore:
                     weight REAL NOT NULL DEFAULT 1.0,
                     PRIMARY KEY (source_type, source_id, relation, target_type, target_id, patch, role)
                 );
+                CREATE TABLE IF NOT EXISTS refresh_attempts (
+                    source TEXT NOT NULL,
+                    champion TEXT NOT NULL,
+                    role TEXT NOT NULL,
+                    status TEXT NOT NULL,
+                    patch TEXT,
+                    message TEXT NOT NULL DEFAULT '',
+                    updated_at TEXT NOT NULL,
+                    PRIMARY KEY (source, champion, role)
+                );
                 """
             )
 
@@ -93,6 +104,22 @@ class SQLiteStore:
                     for champion in champions
                 ],
             )
+
+    def list_champions(self) -> list[Champion]:
+        with self.connect() as conn:
+            rows = conn.execute("SELECT * FROM champions ORDER BY name").fetchall()
+        return [
+            Champion(
+                id=row["id"],
+                key=row["key"],
+                name=row["name"],
+                title=row["title"],
+                tags=json.loads(row["tags_json"]),
+                blurb=row["blurb"],
+                patch=row["patch"],
+            )
+            for row in rows
+        ]
 
     def upsert_snapshot(self, snapshot: ChampionSnapshot) -> None:
         role = normalize_role(snapshot.role) or snapshot.role
@@ -203,6 +230,54 @@ class SQLiteStore:
             if all(str(metadata.get(key)) == str(value) for key, value in filters.items()):
                 chunks.append(DocumentChunk(id=row["id"], text=row["text"], metadata=metadata))
         return chunks[:limit]
+
+    def record_refresh_attempt(
+        self,
+        source: str,
+        champion: str,
+        role: str,
+        status: str,
+        patch: str | None = None,
+        message: str = "",
+    ) -> None:
+        with self.connect() as conn:
+            conn.execute(
+                """
+                INSERT INTO refresh_attempts (source, champion, role, status, patch, message, updated_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT(source, champion, role) DO UPDATE SET
+                    status=excluded.status,
+                    patch=excluded.patch,
+                    message=excluded.message,
+                    updated_at=excluded.updated_at
+                """,
+                (
+                    source,
+                    champion,
+                    normalize_role(role) or role,
+                    status,
+                    patch,
+                    message,
+                    utc_now().isoformat(),
+                ),
+            )
+
+    def refresh_status(self, source: str = "opgg", limit: int = 100) -> dict[str, Any]:
+        with self.connect() as conn:
+            rows = conn.execute(
+                """
+                SELECT * FROM refresh_attempts
+                WHERE source = ?
+                ORDER BY updated_at ASC
+                LIMIT ?
+                """,
+                (source, limit),
+            ).fetchall()
+        attempts = [dict(row) for row in rows]
+        summary: dict[str, int] = {}
+        for attempt in attempts:
+            summary[attempt["status"]] = summary.get(attempt["status"], 0) + 1
+        return {"summary": summary, "attempts": attempts}
 
     def graph_neighbors(self, source_type: str, source_id: str, relation: str | None = None, limit: int = 10) -> list[dict[str, Any]]:
         clauses = ["source_type = ?", "lower(source_id) = lower(?)"]

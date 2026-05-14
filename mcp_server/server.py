@@ -18,9 +18,15 @@ def get_tools() -> LolTools:
 
 
 @mcp.tool()
-def refresh_data(source: str = "all") -> dict[str, Any]:
-    """Refresh local Riot/Data Dragon and OP.GG data. Source: riot, opgg, or all."""
-    return get_tools().refresh_data(source)
+def refresh_data(source: str = "all", mode: str | None = None, limit: int | None = None) -> dict[str, Any]:
+    """Refresh local Riot/Data Dragon and OP.GG data. Mode: manual, popular, or all. Limit caps OP.GG targets."""
+    return get_tools().refresh_data(source, mode=mode, limit=limit)
+
+
+@mcp.tool()
+def refresh_status() -> dict[str, Any]:
+    """Return recent OP.GG batch refresh attempts and success/failure summary."""
+    return get_tools().refresh_status()
 
 
 @mcp.tool()

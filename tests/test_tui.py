@@ -34,9 +34,18 @@ class FakeTools:
             },
         }
 
-    def refresh_data(self, source: str = "all") -> dict:
-        self.calls.append(("refresh_data", (), {"source": source}))
+    def refresh_data(self, source: str = "all", mode: str | None = None, limit: int | None = None) -> dict:
+        kwargs = {"source": source}
+        if mode is not None:
+            kwargs["mode"] = mode
+        if limit is not None:
+            kwargs["limit"] = limit
+        self.calls.append(("refresh_data", (), kwargs))
         return {"source": source, "riot_champions": 2, "opgg_snapshots": 1, "errors": []}
+
+    def refresh_status(self) -> dict:
+        self.calls.append(("refresh_status", (), {}))
+        return {"summary": {"success": 1, "failed": 0}, "attempts": []}
 
     def rebuild_vector_index(self) -> dict:
         self.calls.append(("rebuild_vector_index", (), {}))
@@ -74,6 +83,7 @@ def test_parse_line_recognizes_chat_and_commands():
     assert parse_line('/build "Miss Fortune" bot 14.10') == ParsedInput("build", ["Miss Fortune", "bot", "14.10"])
     assert parse_line("/matchup Aatrox Fiora top") == ParsedInput("matchup", ["Aatrox", "Fiora", "top"])
     assert parse_line("/refresh opgg") == ParsedInput("refresh", ["opgg"])
+    assert parse_line("/refresh-status") == ParsedInput("refresh-status", [])
     assert parse_line("/rebuild-index") == ParsedInput("rebuild-index", [])
     assert parse_line("/exit") == ParsedInput("exit", [])
 
@@ -113,6 +123,7 @@ def test_handle_tool_commands_dispatch_to_lol_tools():
     assert handle_line("/matchup Aatrox Fiora top", tools, output) is True
     assert handle_line("/search current adc strong", tools, output) is True
     assert handle_line("/rebuild-index", tools, output) is True
+    assert handle_line("/refresh-status", tools, output) is True
 
     assert tools.calls == [
         ("refresh_data", (), {"source": "opgg"}),
@@ -121,7 +132,16 @@ def test_handle_tool_commands_dispatch_to_lol_tools():
         ("get_matchup", ("Aatrox", "Fiora", "top"), {"patch": None}),
         ("search_lol_knowledge", ("current adc strong",), {"filters": None}),
         ("rebuild_vector_index", (), {}),
+        ("refresh_status", (), {}),
     ]
+
+
+def test_refresh_command_parses_batch_options():
+    tools = FakeTools()
+
+    handle_line("/refresh opgg --popular --limit 3", tools, io.StringIO())
+
+    assert tools.calls == [("refresh_data", (), {"source": "opgg", "mode": "popular", "limit": 3})]
 
 
 def test_search_output_shows_retrieval_source_and_score():

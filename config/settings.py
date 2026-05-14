@@ -17,6 +17,8 @@ class Settings:
     riot_api_key: str | None = None
     opgg_url_template: str = "https://www.op.gg/champions/{champion}/build/{role}"
     opgg_champion_roles: list[tuple[str, str]] | None = None
+    opgg_refresh_mode: str = "manual"
+    opgg_max_targets: int = 30
     opgg_tier: str = "emerald_plus"
     opgg_region: str = "global"
     openai_api_key: str | None = None
@@ -41,6 +43,8 @@ class Settings:
             riot_api_key=config.get("RIOT_API_KEY"),
             opgg_url_template=config.get("OPGG_URL_TEMPLATE") or cls.opgg_url_template,
             opgg_champion_roles=_parse_champion_roles(config.get("OPGG_CHAMPION_ROLES")),
+            opgg_refresh_mode=config.get("OPGG_REFRESH_MODE") or cls.opgg_refresh_mode,
+            opgg_max_targets=_parse_int(config.get("OPGG_MAX_TARGETS"), cls.opgg_max_targets),
             opgg_tier=config.get("OPGG_TIER") or cls.opgg_tier,
             opgg_region=config.get("OPGG_REGION") or cls.opgg_region,
             openai_api_key=config.get("OPENAI_API_KEY"),
@@ -84,3 +88,10 @@ def _parse_champion_roles(raw: str | None) -> list[tuple[str, str]]:
         if separator and champion.strip() and role.strip():
             targets.append((champion.strip(), role.strip()))
     return targets
+
+
+def _parse_int(raw: str | None, default: int) -> int:
+    try:
+        return int(raw) if raw is not None else default
+    except ValueError:
+        return default

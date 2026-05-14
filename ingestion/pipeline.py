@@ -8,20 +8,25 @@ from storage.vector_index import LocalVectorIndex
 
 from .opgg import OpggAdapter
 from .riot import DataDragonAdapter
+from .targets import resolve_opgg_targets
 
 
 @dataclass(frozen=True)
 class RefreshResult:
     source: str
     riot_champions: int = 0
+    opgg_targets: int = 0
     opgg_snapshots: int = 0
+    opgg_failures: int = 0
     errors: list[str] | None = None
 
     def to_dict(self) -> dict:
         return {
             "source": self.source,
             "riot_champions": self.riot_champions,
+            "opgg_targets": self.opgg_targets,
             "opgg_snapshots": self.opgg_snapshots,
+            "opgg_failures": self.opgg_failures,
             "errors": self.errors or [],
         }
 
@@ -41,7 +46,13 @@ class RefreshPipeline:
         self.riot = riot or DataDragonAdapter()
         self.opgg = opgg or OpggAdapter(settings.opgg_url_template)
 
-    def refresh(self, source: str = "all", champion_roles: list[tuple[str, str]] | None = None) -> RefreshResult:
+    def refresh(
+        self,
+        source: str = "all",
+        champion_roles: list[tuple[str, str]] | None = None,
+        mode: str | None = None,
+        limit: int | None = None,
+    ) -> RefreshResult:
         source = source.lower()
         if source not in {"riot", "opgg", "all"}:
             raise ValueError("source must be one of: riot, opgg, all")
@@ -49,7 +60,10 @@ class RefreshPipeline:
         self.store.initialize()
         riot_count = 0
         opgg_count = 0
+        opgg_targets = 0
+        opgg_failures = 0
         errors: list[str] = []
+        champions = []
 
         if source in {"riot", "all"}:
             try:
@@ -60,14 +74,40 @@ class RefreshPipeline:
                 errors.append(f"riot: {exc}")
 
         if source in {"opgg", "all"}:
-            targets = champion_roles or self.settings.opgg_champion_roles or []
+            if not champions and (mode or self.settings.opgg_refresh_mode) == "all":
+                champions = self.store.list_champions()
+            targets = champion_roles or resolve_opgg_targets(self.settings, mode=mode, limit=limit, champions=champions)
+            opgg_targets = len(targets)
             for champion, role in targets:
+                self.store.record_refresh_attempt(source="opgg", champion=champion, role=role, status="running")
                 try:
                     snapshot = self.opgg.fetch_champion_snapshot(champion, role)
                     self.store.upsert_snapshot(snapshot)
                     self.store.upsert_chunks(self.vector_index.upsert_chunks_from_snapshot(snapshot))
+                    self.store.record_refresh_attempt(
+                        source="opgg",
+                        champion=champion,
+                        role=role,
+                        status="success",
+                        patch=snapshot.patch,
+                    )
                     opgg_count += 1
                 except Exception as exc:  # noqa: BLE001
+                    self.store.record_refresh_attempt(
+                        source="opgg",
+                        champion=champion,
+                        role=role,
+                        status="failed",
+                        message=str(exc),
+                    )
+                    opgg_failures += 1
                     errors.append(f"opgg:{champion}:{role}: {exc}")
 
-        return RefreshResult(source=source, riot_champions=riot_count, opgg_snapshots=opgg_count, errors=errors)
+        return RefreshResult(
+            source=source,
+            riot_champions=riot_count,
+            opgg_targets=opgg_targets,
+            opgg_snapshots=opgg_count,
+            opgg_failures=opgg_failures,
+            errors=errors,
+        )

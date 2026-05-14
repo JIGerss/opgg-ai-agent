@@ -14,6 +14,8 @@ from mcp_server.tools import LolTools
 HELP_TEXT = """Commands:
   <question>                              Ask a natural-language LoL meta question
   /refresh [riot|opgg|all]                Refresh local data
+  /refresh opgg --popular --limit 30      Refresh conservative OP.GG target batch
+  /refresh-status                         Show recent OP.GG refresh successes/failures
   /rebuild-index                          Rebuild Chroma vectors from local chunks
   /stats <champion> [role] [patch]        Show champion stats
   /build <champion> <role> [patch]        Show build, runes, and skills
@@ -59,7 +61,11 @@ def handle_line(line: str, tools: LolTools, output: TextIO = sys.stdout) -> bool
         _print_result(tools.ask_lol_meta(args[0]), output)
         return True
     if command == "refresh":
-        _print_result(tools.refresh_data(source=args[0] if args else "all"), output)
+        source, mode, limit = _parse_refresh_args(args)
+        _print_result(tools.refresh_data(source=source, mode=mode, limit=limit), output)
+        return True
+    if command == "refresh-status":
+        _print_result(tools.refresh_status(), output)
         return True
     if command == "rebuild-index":
         _print_result(tools.rebuild_vector_index(), output)
@@ -121,6 +127,29 @@ def main() -> None:
 
 def _optional(args: list[str], index: int) -> str | None:
     return args[index] if len(args) > index else None
+
+
+def _parse_refresh_args(args: list[str]) -> tuple[str, str | None, int | None]:
+    source = "all"
+    mode = None
+    limit = None
+    index = 0
+    if args and not args[0].startswith("--"):
+        source = args[0]
+        index = 1
+    while index < len(args):
+        arg = args[index]
+        if arg in {"--popular", "--conservative"}:
+            mode = "popular"
+        elif arg == "--manual":
+            mode = "manual"
+        elif arg == "--all":
+            mode = "all"
+        elif arg == "--limit" and index + 1 < len(args):
+            limit = int(args[index + 1])
+            index += 1
+        index += 1
+    return source, mode, limit
 
 
 def _print_startup(settings: Settings, output: TextIO) -> None:

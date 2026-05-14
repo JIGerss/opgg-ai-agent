@@ -18,6 +18,8 @@ Optional environment variables:
 - `CHROMA_COLLECTION`: default `lol_meta_chunks`.
 - `OPGG_URL_TEMPLATE`: default `https://www.op.gg/champions/{champion}/build/{role}`.
 - `OPGG_CHAMPION_ROLES`: comma-separated manual refresh targets, for example `Ahri:mid,Aatrox:top`.
+- `OPGG_REFRESH_MODE`: `manual`, `popular`, or `all`. `manual` uses `OPGG_CHAMPION_ROLES`; `popular` uses a conservative built-in champion/role target list.
+- `OPGG_MAX_TARGETS`: caps OP.GG batch refresh targets. Default `30`.
 - `OPGG_TIER`: default `emerald_plus`.
 - `OPGG_REGION`: default `global`.
 - `OPENAI_API_KEY`: enables model-generated wording for `ask_lol_meta`.
@@ -47,6 +49,8 @@ TUI commands:
 
 - Ask normally by typing a question, for example `Ahri mid 胜率怎么样`.
 - `/refresh [riot|opgg|all]`
+- `/refresh opgg --popular --limit 30`
+- `/refresh-status`
 - `/rebuild-index`
 - `/stats <champion> [role] [patch]`
 - `/build <champion> <role> [patch]`
@@ -68,6 +72,17 @@ opgg-ai-agent-tui
 ```
 
 `/refresh opgg` stores OP.GG snapshots and chunks in SQLite. `/rebuild-index` rebuilds the local Chroma collection from SQLite chunks using the configured BGE-M3 OpenAI-compatible embedding service.
+
+For a conservative batch import, run:
+
+```powershell
+opgg-ai-agent-tui
+> /refresh opgg --popular --limit 30
+> /refresh-status
+> /rebuild-index
+```
+
+Each champion/role target is recorded independently. A failed OP.GG target does not delete older successful snapshots and does not stop the rest of the batch.
 
 ## BGE-M3 vLLM Service
 
@@ -106,6 +121,7 @@ After OP.GG data is refreshed, run `/rebuild-index` in the TUI or call the `rebu
 ## Tools
 
 - `refresh_data(source="riot" | "opgg" | "all")`
+- `refresh_status()`
 - `rebuild_vector_index()`
 - `get_champion_stats(champion, role?, patch?)`
 - `get_build_recommendation(champion, role, patch?)`
