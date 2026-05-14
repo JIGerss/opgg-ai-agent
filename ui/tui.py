@@ -149,12 +149,6 @@ def _print_chat_result(result: dict[str, Any], output: TextIO) -> None:
     _print_section("LLM OUTPUT", output)
     output.write("answer:\n")
     output.write(f"{result['answer']}\n")
-    llm = result.get("llm") or {}
-    llm_output = llm.get("output")
-    if llm_output:
-        output.write("json:\n")
-        output.write(json.dumps(llm_output, ensure_ascii=False, indent=2, sort_keys=True))
-        output.write("\n")
     if result.get("error"):
         output.write(f"{result['error']}: {result.get('message', '')}\n")
 
@@ -170,18 +164,6 @@ def _print_chat_result(result: dict[str, Any], output: TextIO) -> None:
         _print_chunk_summary(data, output)
         output.write(json.dumps(data, ensure_ascii=False, indent=2, sort_keys=True))
         output.write("\n")
-
-    _print_section("LLM INPUT", output)
-    llm_input = llm.get("input")
-    if llm_input is None:
-        output.write("null\n")
-    else:
-        output.write(json.dumps(llm_input, ensure_ascii=False, indent=2, sort_keys=True))
-        output.write("\n")
-
-    _print_section("RAW JSON", output)
-    output.write(json.dumps(result, ensure_ascii=False, indent=2, sort_keys=True))
-    output.write("\n")
 
 
 def _print_search_result(result: dict[str, Any], output: TextIO) -> None:

@@ -16,6 +16,7 @@ class FakeTools:
             "patch": "14.10",
             "source": "opgg",
             "freshness": "2026-05-12T07:00:00+00:00",
+            "generation": {"used": True, "provider": "langchain"},
             "data": {"champion": "Ahri", "role": "mid"},
             "rag": {"mode": "structured", "context": {"champion": "Ahri", "role": "mid"}},
             "llm": {
@@ -88,17 +89,18 @@ def test_handle_chat_input_calls_ask_and_prints_metadata():
     rendered = output.getvalue()
     assert "=== LLM OUTPUT ===" in rendered
     assert "Ahri mid has a 51.8% win rate." in rendered
-    assert '"used": true' in rendered
-    assert '"provider": "langchain"' in rendered
+    assert rendered.count("Ahri mid has a 51.8% win rate.") == 1
     assert "=== METADATA ===" in rendered
     assert "patch: 14.10" in rendered
     assert "source: opgg" in rendered
     assert "freshness: 2026-05-12T07:00:00+00:00" in rendered
+    assert 'generation: {"provider": "langchain", "used": true}' in rendered
     assert "=== RAG CONTEXT ===" in rendered
     assert "mode: structured" in rendered
-    assert "=== LLM INPUT ===" in rendered
-    assert '"system_prompt": "Use local data."' in rendered
     assert '"champion": "Ahri"' in rendered
+    assert "=== LLM INPUT ===" not in rendered
+    assert "=== RAW JSON ===" not in rendered
+    assert '"system_prompt": "Use local data."' not in rendered
 
 
 def test_handle_tool_commands_dispatch_to_lol_tools():
