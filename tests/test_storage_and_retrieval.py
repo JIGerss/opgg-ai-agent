@@ -3,7 +3,6 @@ from datetime import UTC, datetime
 import pytest
 from langchain_core.embeddings import Embeddings
 
-from entities.aliases import EntityAlias
 from ingestion.models import (
     Build,
     Champion,
@@ -17,6 +16,7 @@ from ingestion.chunker import build_chunks_for_snapshot
 from rag.answerer import Answerer
 from retrieval.hybrid import HybridRetriever
 from retrieval.bm25 import BM25Retriever
+from retrieval.entity_aliases import EntityAlias
 from storage.sqlite_store import SQLiteStore
 from storage.vector_index import LocalVectorIndex
 

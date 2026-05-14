@@ -1,5 +1,5 @@
 from ingestion.models import Champion
-from entities.aliases import ChampionAliasResolver
+from retrieval.entity_aliases import ChampionAliasResolver
 
 
 def test_champion_alias_resolver_builds_multilingual_datadragon_aliases():

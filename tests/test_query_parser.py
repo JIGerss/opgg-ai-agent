@@ -1,6 +1,6 @@
-from retrieval.query_parser import parse_question
 from ingestion.models import Champion
-from entities.aliases import ChampionAliasResolver
+from retrieval.entity_aliases import ChampionAliasResolver
+from retrieval.query_parser import parse_question
 
 
 def test_parse_question_recognizes_chinese_role_champion_and_build_intent():

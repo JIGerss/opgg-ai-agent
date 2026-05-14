@@ -4,8 +4,8 @@ from typing import Any
 
 import httpx
 
-from entities.aliases import EntityAlias
 from .models import Champion
+from retrieval.entity_aliases import EntityAlias
 
 
 class DataDragonAdapter:

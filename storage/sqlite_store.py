@@ -5,9 +5,9 @@ import sqlite3
 from pathlib import Path
 from typing import Any
 
-from entities.aliases import ChampionAliasResolver, EntityAlias, DEFAULT_CHAMPION_ALIAS_OVERLAY
 from ingestion.models import utc_now
 from ingestion.models import Champion, ChampionSnapshot, DocumentChunk, normalize_role
+from retrieval.entity_aliases import ChampionAliasResolver, EntityAlias, DEFAULT_CHAMPION_ALIAS_OVERLAY
 
 
 class SQLiteStore:

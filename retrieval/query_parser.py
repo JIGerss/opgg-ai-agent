@@ -3,8 +3,8 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass
 
-from entities.aliases import ChampionAliasResolver, default_champion_alias_resolver
 from ingestion.models import normalize_role
+from retrieval.entity_aliases import ChampionAliasResolver, default_champion_alias_resolver
 
 KNOWN_ROLES = {"top", "jungle", "mid", "bot", "adc", "support"}
 ROLE_ALIASES = {
@@ -95,4 +95,3 @@ def _extract_candidate_names(text: str, resolver: ChampionAliasResolver) -> list
 
 def _contains_any(text: str, terms: set[str]) -> bool:
     return any(term in text for term in terms)
-
