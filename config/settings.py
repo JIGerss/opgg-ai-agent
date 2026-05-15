@@ -15,7 +15,7 @@ class Settings:
     chroma_dir: Path = Path("data/chroma")
     chroma_collection: str = "lol_meta_chunks"
     riot_api_key: str | None = None
-    riot_locales: tuple[str, ...] = ("en_US", "zh_CN")
+    riot_locales: tuple[str, ...] = ("zh_CN",)
     opgg_url_template: str = "https://www.op.gg/champions/{champion}/build/{role}"
     opgg_champion_roles: list[tuple[str, str]] | None = None
     opgg_refresh_mode: str = "manual"

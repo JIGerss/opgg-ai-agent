@@ -38,10 +38,12 @@ class DataDragonAdapter:
         aliases: list[EntityAlias] = []
         seen: set[tuple[str, str, str, str]] = set()
         for locale, champions in champions_by_locale.items():
+            if locale != "zh_CN":
+                continue
             for champion in champions:
-                for alias in [champion.id, champion.name, champion.title, champion.id.replace(" ", "")]:
+                for alias in [champion.name, champion.title]:
                     normalized = alias.strip()
-                    if not normalized:
+                    if not normalized or not _contains_cjk(normalized) or normalized == champion.id:
                         continue
                     key = ("champion", normalized, locale, "datadragon")
                     if key in seen:
@@ -73,3 +75,7 @@ class DataDragonAdapter:
     def fetch_champions_by_locale(self, locales: list[str] | tuple[str, ...], patch: str | None = None) -> dict[str, list[Champion]]:
         version = patch or self.fetch_versions()[0]
         return {locale: self.fetch_champions(patch=version, locale=locale) for locale in locales}
+
+
+def _contains_cjk(value: str) -> bool:
+    return any("\u4e00" <= char <= "\u9fff" for char in value)

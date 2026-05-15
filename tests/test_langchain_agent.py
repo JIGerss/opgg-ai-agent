@@ -88,7 +88,7 @@ def test_langchain_workflow_uses_model_and_preserves_answer_schema(tmp_path):
     model = FakeChatModel()
     workflow = LangChainLolWorkflow(retriever=retriever, model=model)
 
-    answer = workflow.ask("Ahri mid 胜率怎么样")
+    answer = workflow.ask("阿狸中单胜率怎么样")
 
     assert answer["answer"] == "LangChain generated answer with patch/source/freshness."
     assert answer["patch"] == "14.10"
@@ -99,7 +99,7 @@ def test_langchain_workflow_uses_model_and_preserves_answer_schema(tmp_path):
     assert "默认使用中文回答" in model.messages[0][0].content
     assert "emerald_plus 表示翡翠及以上" in model.messages[0][0].content
     assert answer["llm"]["input"]["system_prompt"] == model.messages[0][0].content
-    assert answer["llm"]["input"]["question"] == "Ahri mid 胜率怎么样"
+    assert answer["llm"]["input"]["question"] == "阿狸中单胜率怎么样"
     assert answer["llm"]["input"]["local_data"]["champion"] == "阿狸"
     assert answer["llm"]["input"]["local_data"]["champion_id"] == "Ahri"
     assert "胜率" in answer["llm"]["input"]["fallback_answer"]
@@ -110,7 +110,7 @@ def test_langchain_workflow_falls_back_without_model(tmp_path):
     _store, retriever = _store_and_retriever(tmp_path)
     workflow = LangChainLolWorkflow(retriever=retriever, model=None)
 
-    answer = workflow.ask("Ahri mid 胜率怎么样")
+    answer = workflow.ask("阿狸中单胜率怎么样")
 
     assert "51.8%" in answer["answer"]
     assert "胜率" in answer["answer"]

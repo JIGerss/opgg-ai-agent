@@ -131,6 +131,9 @@ def test_riot_refresh_persists_multilingual_champion_aliases(tmp_path):
     resolver = store.champion_alias_resolver()
 
     assert result.riot_champions == 1
+    assert all(alias.locale == "zh_CN" for alias in store.list_entity_aliases())
+    assert all(alias.alias != alias.canonical_id for alias in store.list_entity_aliases())
+    assert resolver.resolve("Aurora") is None
     assert resolver.resolve("欧洛拉") == "Aurora"
     assert resolver.resolve("迷途灵巫") == "Aurora"
 

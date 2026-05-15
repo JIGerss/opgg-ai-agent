@@ -64,7 +64,7 @@ def test_store_upserts_snapshot_and_retriever_prefers_structured_stats(tmp_path)
     store.upsert_chunks(index.upsert_chunks_from_snapshot(_snapshot()))
 
     retriever = HybridRetriever(store, index)
-    result = retriever.answer_structured("Global Emerald+ 当前版本 Ahri mid 胜率和推荐出装")
+    result = retriever.answer_structured("当前版本阿狸中单胜率和推荐出装")
 
     assert result is not None
     assert result["champion"] == "阿狸"
@@ -302,15 +302,40 @@ def test_store_persists_entity_aliases_and_builds_champion_resolver(tmp_path):
         [
             EntityAlias(entity_type="champion", alias="盖伦", canonical_id="Garen", locale="zh_CN", source="datadragon"),
             EntityAlias(entity_type="champion", alias="德玛西亚之力", canonical_id="Garen", locale="zh_CN", source="datadragon"),
-            EntityAlias(entity_type="champion", alias="Garen", canonical_id="Garen", locale="en_US", source="datadragon"),
         ]
     )
 
     resolver = store.champion_alias_resolver()
 
+    assert resolver.resolve("Garen") is None
     assert resolver.resolve("盖伦") == "Garen"
     assert resolver.resolve("德玛西亚之力") == "Garen"
     assert resolver.find_champions("上单盖伦出什么") == ["Garen"]
+
+
+def test_store_initialize_removes_existing_non_chinese_aliases(tmp_path):
+    db = tmp_path / "lol.db"
+    store = SQLiteStore(db)
+    store.initialize()
+    store.upsert_entity_aliases(
+        [
+            EntityAlias(entity_type="champion", alias="盖伦", canonical_id="Garen", locale="zh_CN", source="datadragon"),
+        ]
+    )
+
+    with store.connect() as conn:
+        conn.execute(
+            """
+            INSERT INTO entity_aliases (entity_type, alias, canonical_id, locale, source, updated_at)
+            VALUES ('champion', 'Garen', 'Garen', 'en_US', 'legacy', '2026-05-15T00:00:00+00:00')
+            """
+        )
+
+    store.initialize()
+
+    aliases = store.list_entity_aliases()
+    assert [(alias.alias, alias.locale) for alias in aliases] == [("盖伦", "zh_CN")]
+    assert store.champion_alias_resolver().resolve("Garen") is None
 
 
 def test_store_canonicalizes_snapshot_champion_id_and_alias_queries(tmp_path):

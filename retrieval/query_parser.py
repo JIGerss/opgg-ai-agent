@@ -19,20 +19,6 @@ ROLE_ALIASES = {
     "辅助": "support",
     "辅佐": "support",
 }
-STOP_WORDS = {
-    "global",
-    "emerald",
-    "plus",
-    "current",
-    "version",
-    "patch",
-    "win",
-    "rate",
-    "build",
-    "runes",
-    "skills",
-    "matchup",
-}
 BUILD_TERMS = {"build", "出装", "装备", "推荐", "出什么", "怎么出", "买什么"}
 MATCHUP_TERMS = {"matchup", "versus", "vs", "对线", "打"}
 TOP_LIST_TERMS = {"哪些", "strong", "强势", "top champions", "tier", "排行", "推荐英雄"}
@@ -83,14 +69,7 @@ def _extract_patch(text: str) -> str | None:
 
 
 def _extract_candidate_names(text: str, resolver: ChampionAliasResolver) -> list[str]:
-    names: list[str] = resolver.find_champions(text)
-    for token in re.findall(r"\b[A-Z][A-Za-z']{2,}\b", text):
-        normalized = token.strip()
-        if normalized.lower() in STOP_WORDS or normalized.lower() in KNOWN_ROLES:
-            continue
-        if normalized not in names:
-            names.append(normalized)
-    return names
+    return resolver.find_champions(text)
 
 
 def _contains_any(text: str, terms: set[str]) -> bool:

@@ -33,3 +33,11 @@ def test_parse_question_can_use_datadragon_backed_alias_resolver():
 
     assert parsed.champion == "Garen"
     assert parsed.role == "top"
+
+
+def test_parse_question_does_not_guess_english_champion_names():
+    parsed = parse_question("Garen top build")
+
+    assert parsed.champion is None
+    assert parsed.role == "top"
+    assert parsed.wants_build is True

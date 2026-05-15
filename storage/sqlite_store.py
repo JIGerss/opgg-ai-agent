@@ -135,6 +135,7 @@ class SQLiteStore:
         ]
 
     def upsert_entity_aliases(self, aliases: list[EntityAlias]) -> None:
+        aliases = [alias for alias in aliases if alias.locale == "zh_CN" and _contains_cjk(alias.alias)]
         with self.connect() as conn:
             conn.executemany(
                 """
@@ -450,7 +451,14 @@ class SQLiteStore:
         if "champion_id" not in snapshot_columns:
             conn.execute("ALTER TABLE champion_snapshots ADD COLUMN champion_id TEXT")
         conn.execute("UPDATE champion_snapshots SET champion_id = champion WHERE champion_id IS NULL OR champion_id = ''")
+        self._purge_non_chinese_entity_aliases(conn)
         self._backfill_snapshot_display_names(conn)
+
+    def _purge_non_chinese_entity_aliases(self, conn: sqlite3.Connection) -> None:
+        rows = conn.execute("SELECT rowid, alias, locale FROM entity_aliases WHERE entity_type = 'champion'").fetchall()
+        for row in rows:
+            if row["locale"] != "zh_CN" or not _contains_cjk(row["alias"]):
+                conn.execute("DELETE FROM entity_aliases WHERE rowid = ?", (row["rowid"],))
 
     def _backfill_snapshot_display_names(self, conn: sqlite3.Connection) -> None:
         overlay = dict(DEFAULT_CHAMPION_ALIAS_OVERLAY)
@@ -488,3 +496,7 @@ def snapshot_metadata(snapshot: dict[str, Any]) -> dict[str, str]:
         "source": snapshot["source"],
         "freshness": snapshot["freshness"],
     }
+
+
+def _contains_cjk(value: str) -> bool:
+    return any("\u4e00" <= char <= "\u9fff" for char in value)

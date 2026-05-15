@@ -84,12 +84,10 @@ class ChampionAliasResolver:
         canonical_ids = {champion.id for champions in champions_by_locale.values() for champion in champions}
         for champions in champions_by_locale.values():
             for champion in champions:
-                _add_alias(aliases, champion.id, champion.id)
-                _add_alias(aliases, champion.name, champion.id)
-                _add_alias(aliases, champion.title, champion.id)
-                _add_alias(aliases, champion.id.replace(" ", ""), champion.id)
+                _add_chinese_alias(aliases, champion.name, champion.id)
+                _add_chinese_alias(aliases, champion.title, champion.id)
         for alias, champion_id in (overlay or {}).items():
-            if champion_id in canonical_ids or not canonical_ids:
+            if _contains_cjk(alias) and (champion_id in canonical_ids or not canonical_ids):
                 _add_alias(aliases, alias, champion_id)
         return cls(aliases=aliases)
 
@@ -97,9 +95,7 @@ class ChampionAliasResolver:
     def from_overlay(cls, overlay: Mapping[str, str]) -> "ChampionAliasResolver":
         aliases: dict[str, str] = {}
         for alias, champion_id in overlay.items():
-            _add_alias(aliases, alias, champion_id)
-            _add_alias(aliases, champion_id, champion_id)
-            _add_alias(aliases, champion_id.replace(" ", ""), champion_id)
+            _add_chinese_alias(aliases, alias, champion_id)
         return cls(aliases=aliases)
 
     def resolve(self, alias: str) -> str | None:
@@ -146,6 +142,11 @@ def _add_alias(aliases: dict[str, str], alias: str, champion_id: str) -> None:
     normalized = _normalize_alias(alias)
     if normalized:
         aliases[normalized] = champion_id
+
+
+def _add_chinese_alias(aliases: dict[str, str], alias: str, champion_id: str) -> None:
+    if _contains_cjk(alias):
+        _add_alias(aliases, alias, champion_id)
 
 
 def _normalize_alias(value: str) -> str:

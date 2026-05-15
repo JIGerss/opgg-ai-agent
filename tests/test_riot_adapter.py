@@ -30,7 +30,8 @@ def test_build_entity_aliases_from_multilingual_champions():
         }
     )
 
-    assert any(alias.alias == "Garen" and alias.canonical_id == "Garen" and alias.locale == "en_US" for alias in aliases)
+    assert all(alias.locale == "zh_CN" for alias in aliases)
+    assert all(alias.alias != alias.canonical_id for alias in aliases)
     by_alias = {alias.alias: alias.canonical_id for alias in aliases}
     assert by_alias["盖伦"] == "Garen"
     assert by_alias["德玛西亚之力"] == "Garen"

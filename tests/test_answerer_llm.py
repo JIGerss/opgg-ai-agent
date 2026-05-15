@@ -34,7 +34,7 @@ def test_answerer_uses_generator_and_preserves_source_metadata(tmp_path):
     generator = FakeGenerator()
     answerer = Answerer(HybridRetriever(store, index), generator=generator)
 
-    answer = answerer.ask("Ahri mid 胜率怎么样")
+    answer = answerer.ask("阿狸中单胜率怎么样")
 
     assert answer["answer"] == "Generated answer with cited patch and source."
     assert answer["patch"] == "14.10"

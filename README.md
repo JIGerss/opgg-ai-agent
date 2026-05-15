@@ -11,7 +11,7 @@ python -m pip install -e .[dev]
 Optional environment variables:
 
 - `RIOT_API_KEY`: reserved for Riot API expansion. Data Dragon endpoints do not require it.
-- `RIOT_LOCALES`: comma-separated Data Dragon locales used to build champion aliases. Default `en_US,zh_CN`.
+- `RIOT_LOCALES`: comma-separated Data Dragon locales used to build champion aliases. Default `zh_CN`. The local alias table stores Chinese champion aliases only; English Riot/Data Dragon IDs remain internal `champion_id` keys.
 - `LOL_AGENT_DATA_DIR`: default `data`.
 - `LOL_AGENT_SQLITE_PATH`: default `data/lol_meta.db`.
 - `LOL_AGENT_VECTOR_INDEX_PATH`: default `data/vector_index.json`.
@@ -52,7 +52,7 @@ opgg-ai-agent-tui
 
 TUI commands:
 
-- Ask normally by typing a question, for example `Ahri mid 胜率怎么样`.
+- Ask normally by typing a Chinese question, for example `阿狸中单胜率怎么样`.
 - `/refresh [riot|opgg|all]`
 - `/refresh opgg --popular --limit 30`
 - `/refresh-status`
@@ -72,8 +72,8 @@ Typical local RAG flow:
 opgg-ai-agent-tui
 > /refresh opgg
 > /rebuild-index
-> /search Ahri Malignance build
-> 为什么 Ahri mid 推荐 Malignance？
+> /search 上单盖伦出什么？
+> 上单盖伦出什么？
 ```
 
 `/refresh opgg` stores OP.GG snapshots and chunks in SQLite. `/rebuild-index` rebuilds the local Chroma collection from SQLite chunks using the configured BGE-M3 OpenAI-compatible embedding service.
