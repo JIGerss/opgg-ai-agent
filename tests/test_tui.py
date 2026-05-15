@@ -77,6 +77,28 @@ class FakeTools:
         }
 
 
+class MarkdownAnswerTools(FakeTools):
+    def ask_lol_meta(self, question: str) -> dict:
+        self.calls.append(("ask_lol_meta", (question,), {}))
+        return {
+            "answer": "**盖伦 上单**\n\n- **推荐出装**：挺进破坏者\n- 胜率 **52.1%**",
+            "patch": "16.10",
+            "source": "opgg-mcp",
+            "freshness": "2026-05-14T13:34:37+00:00",
+            "generation": {"used": True, "provider": "langchain"},
+            "data": {
+                "champion": "盖伦",
+                "champion_id": "Garen",
+                "role": "top",
+                "role_label": "上单",
+                "stats": {"win_rate": 0.521},
+                "builds": [{"items": ["挺进破坏者"], "win_rate": 0.548, "pick_rate": 0.311}],
+            },
+            "rag": {"mode": "structured", "context": {}},
+            "llm": {"input": None, "output": {"answer": "unused"}},
+        }
+
+
 def test_parse_line_recognizes_chat_and_commands():
     assert parse_line("Ahri mid 胜率怎么样") == ParsedInput("chat", ["Ahri mid 胜率怎么样"])
     assert parse_line("/stats Ahri mid") == ParsedInput("stats", ["Ahri", "mid"])
@@ -97,7 +119,7 @@ def test_handle_chat_input_calls_ask_and_prints_metadata():
     assert keep_running is True
     assert tools.calls == [("ask_lol_meta", ("Ahri mid 胜率怎么样",), {})]
     rendered = output.getvalue()
-    assert "=== LLM OUTPUT ===" in rendered
+    assert "=== ANSWER ===" in rendered
     assert "Ahri mid has a 51.8% win rate." in rendered
     assert rendered.count("Ahri mid has a 51.8% win rate.") == 1
     assert "=== METADATA ===" in rendered
@@ -105,14 +127,33 @@ def test_handle_chat_input_calls_ask_and_prints_metadata():
     assert "source: opgg" in rendered
     assert "freshness: 2026-05-12T07:00:00+00:00" in rendered
     assert 'generation: {"provider": "langchain", "used": true}' in rendered
-    assert "=== RAG CONTEXT ===" in rendered
+    assert "=== STRUCTURED DATA ===" in rendered
     assert "mode: structured" in rendered
-    assert '"champion": "Ahri"' in rendered
-    assert rendered.index("=== RAG CONTEXT ===") < rendered.index("=== METADATA ===")
-    assert rendered.index("=== METADATA ===") < rendered.index("=== LLM OUTPUT ===")
+    assert "champion: Ahri" in rendered
+    assert rendered.index("=== STRUCTURED DATA ===") < rendered.index("=== METADATA ===")
+    assert rendered.index("=== METADATA ===") < rendered.index("=== ANSWER ===")
+    assert "=== RAG CONTEXT ===" not in rendered
+    assert "=== LLM OUTPUT ===" not in rendered
     assert "=== LLM INPUT ===" not in rendered
     assert "=== RAW JSON ===" not in rendered
     assert '"system_prompt": "Use local data."' not in rendered
+
+
+def test_chat_output_cleans_markdown_and_summarizes_structured_data():
+    output = io.StringIO()
+
+    handle_line("盖伦上单出什么", MarkdownAnswerTools(), output)
+
+    rendered = output.getvalue()
+    assert "=== STRUCTURED DATA ===" in rendered
+    assert "champion: 盖伦" in rendered
+    assert "role: 上单 (top)" in rendered
+    assert "win_rate: 52.1%" in rendered
+    assert "build #1: 挺进破坏者" in rendered
+    assert "=== ANSWER ===" in rendered
+    assert "**" not in rendered
+    assert "盖伦 上单" in rendered
+    assert "- 推荐出装：挺进破坏者" in rendered
 
 
 def test_handle_tool_commands_dispatch_to_lol_tools():
@@ -171,10 +212,11 @@ def test_search_output_shows_retrieval_source_and_score():
     handle_line("/search Ahri build", FakeTools(), output)
 
     rendered = output.getvalue()
-    assert "=== RAG SEARCH RESULTS ===" in rendered
+    assert "=== RETRIEVAL RESULTS ===" in rendered
     assert "query: Ahri build" in rendered
     assert "14.10:Ahri:mid:build:0 | retrieval=bm25 | score=0.750" in rendered
-    assert "=== RAG CHUNKS JSON ===" in rendered
+    assert "Ahri mid recommended build #1: Malignance." in rendered
+    assert "=== RAG CHUNKS JSON ===" not in rendered
 
 
 def test_handle_line_shows_usage_for_unknown_or_incomplete_commands():

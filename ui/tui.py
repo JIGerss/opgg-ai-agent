@@ -234,36 +234,37 @@ def _print_result(result: dict[str, Any], output: TextIO) -> None:
 
 
 def _print_chat_result(result: dict[str, Any], output: TextIO) -> None:
-    _print_section("RAG CONTEXT", output)
     rag = result.get("rag") or {}
-    if rag:
-        output.write(f"mode: {rag.get('mode', 'unknown')}\n")
     data = result.get("data")
-    if data is not None:
-        _print_chunk_summary(data, output)
-        output.write(json.dumps(data, ensure_ascii=False, indent=2, sort_keys=True))
-        output.write("\n")
+    if isinstance(data, dict) and data.get("chunks"):
+        _print_section("RETRIEVAL EVIDENCE", output)
+        if rag:
+            output.write(f"mode: {rag.get('mode', 'unknown')}\n")
+        _print_chunks(data.get("chunks", []), output)
+    else:
+        _print_section("STRUCTURED DATA", output)
+        if rag:
+            output.write(f"mode: {rag.get('mode', 'unknown')}\n")
+        if isinstance(data, dict):
+            _print_structured_data(data, output)
 
     _print_section("METADATA", output)
     _print_metadata(result, output)
 
-    _print_section("LLM OUTPUT", output)
+    _print_section("ANSWER", output)
     output.write("answer:\n")
-    output.write(f"{result['answer']}\n")
+    output.write(f"{_format_markdown_for_terminal(str(result['answer']))}\n")
     if result.get("error"):
         output.write(f"{result['error']}: {result.get('message', '')}\n")
 
 
 def _print_search_result(result: dict[str, Any], output: TextIO) -> None:
-    _print_section("RAG SEARCH RESULTS", output)
+    _print_section("RETRIEVAL RESULTS", output)
     output.write(f"query: {result.get('query', '')}\n")
     filters = result.get("filters") or {}
-    output.write(f"filters: {json.dumps(filters, ensure_ascii=False, sort_keys=True)}\n")
-    _print_chunk_summary(result, output)
-
-    _print_section("RAG CHUNKS JSON", output)
-    output.write(json.dumps(result, ensure_ascii=False, indent=2, sort_keys=True))
-    output.write("\n")
+    if filters:
+        output.write(f"filters: {_format_key_values(filters)}\n")
+    _print_chunks(result.get("chunks", []), output)
 
 
 def _print_section(title: str, output: TextIO) -> None:
@@ -280,16 +281,91 @@ def _print_metadata(result: dict[str, Any], output: TextIO) -> None:
         output.write(f"generation: {json.dumps(generation, ensure_ascii=False, sort_keys=True)}\n")
 
 
-def _print_chunk_summary(data: dict[str, Any], output: TextIO) -> None:
-    for chunk in data.get("chunks", []):
+def _print_structured_data(data: dict[str, Any], output: TextIO) -> None:
+    for key in ("champion", "champion_id"):
+        if data.get(key):
+            output.write(f"{key}: {data[key]}\n")
+    if data.get("role_label") and data.get("role"):
+        output.write(f"role: {data['role_label']} ({data['role']})\n")
+    elif data.get("role"):
+        output.write(f"role: {data['role']}\n")
+    if data.get("opponent"):
+        opponent = data["opponent"]
+        opponent_id = data.get("opponent_id")
+        output.write(f"opponent: {opponent} ({opponent_id})\n" if opponent_id else f"opponent: {opponent}\n")
+    stats = data.get("stats") or {}
+    if stats:
+        output.write("stats:\n")
+        for key, value in stats.items():
+            metric_key, metric_value = _format_metric_value(key, value)
+            output.write(f"  {metric_key}: {metric_value}\n")
+    for index, build in enumerate(data.get("builds") or [], start=1):
+        items = ", ".join(str(item) for item in build.get("items", []))
+        suffix = _format_optional_rates(build)
+        output.write(f"build #{index}: {items}{suffix}\n")
+    for index, rune in enumerate(data.get("runes") or [], start=1):
+        parts = [rune.get("primary"), rune.get("keystone"), rune.get("secondary")]
+        suffix = _format_optional_rates(rune)
+        output.write(f"runes #{index}: {' / '.join(str(part) for part in parts if part)}{suffix}\n")
+    skills = data.get("skills")
+    if skills:
+        order = " > ".join(str(item) for item in skills.get("order", []))
+        suffix = _format_optional_rates(skills)
+        output.write(f"skills: {order}{suffix}\n")
+    matchup = data.get("matchup")
+    if matchup:
+        output.write(f"matchup: {_format_key_values(_format_metric_value(key, value) for key, value in matchup.items())}\n")
+
+
+def _print_chunks(chunks: list[dict[str, Any]], output: TextIO) -> None:
+    if not chunks:
+        output.write("no chunks\n")
+        return
+    for index, chunk in enumerate(chunks, start=1):
         metadata = chunk.get("metadata", {})
-        retrieval = metadata.get("retrieval")
+        retrieval = metadata.get("retrieval", "unknown")
         score = metadata.get("score")
-        if retrieval is None or score is None:
-            continue
+        score_text = f" | score={float(score):.3f}" if score is not None else ""
         section = metadata.get("section")
         section_text = f" | section={section}" if section else ""
-        output.write(f"{chunk.get('id')} | retrieval={retrieval} | score={float(score):.3f}{section_text}\n")
+        output.write(f"[{index}] {chunk.get('id')} | retrieval={retrieval}{score_text}{section_text}\n")
+        output.write(f"    text: {chunk.get('text', '')}\n")
+        visible_metadata = {
+            key: metadata[key]
+            for key in ("champion", "champion_id", "role_label", "role", "opponent", "opponent_id", "patch", "source", "freshness")
+            if metadata.get(key) is not None
+        }
+        if visible_metadata:
+            output.write(f"    metadata: {_format_key_values(visible_metadata)}\n")
+
+
+def _format_key_values(values: dict[str, Any] | Any) -> str:
+    if isinstance(values, dict):
+        items = values.items()
+    else:
+        items = values
+    return ", ".join(f"{key}={value}" for key, value in items)
+
+
+def _format_metric_value(key: str, value: Any) -> tuple[str, Any]:
+    if isinstance(value, float) and key.endswith("_rate"):
+        return key, f"{value:.1%}"
+    return key, value
+
+
+def _format_optional_rates(payload: dict[str, Any]) -> str:
+    parts = []
+    for key in ("win_rate", "pick_rate"):
+        if isinstance(payload.get(key), float):
+            parts.append(f"{key}={payload[key]:.1%}")
+    return f" ({', '.join(parts)})" if parts else ""
+
+
+def _format_markdown_for_terminal(text: str) -> str:
+    text = re.sub(r"\*\*(.*?)\*\*", r"\1", text)
+    text = re.sub(r"__(.*?)__", r"\1", text)
+    text = re.sub(r"`([^`]*)`", r"\1", text)
+    return text.strip()
 
 
 if __name__ == "__main__":
