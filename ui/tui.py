@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import re
 import shlex
 import sys
 from dataclasses import dataclass
@@ -8,6 +9,7 @@ from pathlib import Path
 from typing import Any, TextIO
 
 from config import Settings
+from ingestion.models import normalize_role
 from mcp_server.tools import LolTools
 
 
@@ -71,22 +73,28 @@ def handle_line(line: str, tools: LolTools, output: TextIO = sys.stdout) -> bool
         _print_result(tools.rebuild_vector_index(), output)
         return True
     if command == "stats":
-        if len(args) < 1:
+        parsed_args = _parse_stats_args(args)
+        if parsed_args is None:
             output.write("Usage: /stats <champion> [role] [patch]\n")
             return True
-        _print_result(tools.get_champion_stats(args[0], role=_optional(args, 1), patch=_optional(args, 2)), output)
+        champion, role, patch = parsed_args
+        _print_result(tools.get_champion_stats(champion, role=role, patch=patch), output)
         return True
     if command == "build":
-        if len(args) < 2:
+        parsed_args = _parse_build_args(args)
+        if parsed_args is None:
             output.write("Usage: /build <champion> <role> [patch]\n")
             return True
-        _print_result(tools.get_build_recommendation(args[0], args[1], patch=_optional(args, 2)), output)
+        champion, role, patch = parsed_args
+        _print_result(tools.get_build_recommendation(champion, role, patch=patch), output)
         return True
     if command == "matchup":
-        if len(args) < 3:
+        parsed_args = _parse_matchup_args(args)
+        if parsed_args is None:
             output.write("Usage: /matchup <champion> <opponent> <role> [patch]\n")
             return True
-        _print_result(tools.get_matchup(args[0], args[1], args[2], patch=_optional(args, 3)), output)
+        champion, opponent, role, patch = parsed_args
+        _print_result(tools.get_matchup(champion, opponent, role, patch=patch), output)
         return True
     if command == "search":
         if not args:
@@ -125,8 +133,59 @@ def main() -> None:
     run_repl()
 
 
-def _optional(args: list[str], index: int) -> str | None:
-    return args[index] if len(args) > index else None
+def _parse_stats_args(args: list[str]) -> tuple[str, str | None, str | None] | None:
+    if not args:
+        return None
+    remaining, patch = _pop_patch(args)
+    role = None
+    if remaining and _is_role(remaining[-1]):
+        role = _normalize_role_token(remaining[-1])
+        remaining = remaining[:-1]
+    if not remaining:
+        return None
+    return " ".join(remaining), role, patch
+
+
+def _parse_build_args(args: list[str]) -> tuple[str, str, str | None] | None:
+    remaining, patch = _pop_patch(args)
+    if len(remaining) < 2 or not _is_role(remaining[-1]):
+        return None
+    role = _normalize_role_token(remaining[-1])
+    champion_parts = remaining[:-1]
+    if not champion_parts:
+        return None
+    return " ".join(champion_parts), role, patch
+
+
+def _parse_matchup_args(args: list[str]) -> tuple[str, str, str, str | None] | None:
+    remaining, patch = _pop_patch(args)
+    if len(remaining) < 3 or not _is_role(remaining[-1]):
+        return None
+    role = _normalize_role_token(remaining[-1])
+    entity_parts = remaining[:-1]
+    if len(entity_parts) < 2:
+        return None
+    champion = " ".join(entity_parts[:-1])
+    opponent = entity_parts[-1]
+    return champion, opponent, role, patch
+
+
+def _pop_patch(args: list[str]) -> tuple[list[str], str | None]:
+    if args and _is_patch(args[-1]):
+        return args[:-1], args[-1]
+    return list(args), None
+
+
+def _is_patch(value: str) -> bool:
+    return re.fullmatch(r"\d{1,2}\.\d{1,2}(?:\.\d+)?", value) is not None
+
+
+def _is_role(value: str) -> bool:
+    return _normalize_role_token(value) in {"top", "jungle", "mid", "bot", "support"}
+
+
+def _normalize_role_token(value: str) -> str:
+    return normalize_role(value) or value
 
 
 def _parse_refresh_args(args: list[str]) -> tuple[str, str | None, int | None]:

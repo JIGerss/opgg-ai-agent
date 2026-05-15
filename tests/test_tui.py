@@ -138,6 +138,25 @@ def test_handle_tool_commands_dispatch_to_lol_tools():
     ]
 
 
+def test_tool_commands_parse_role_patch_from_the_right_and_join_champion_tokens():
+    tools = FakeTools()
+    output = io.StringIO()
+
+    assert handle_line("/stats Miss Fortune bot 16.10", tools, output) is True
+    assert handle_line("/build Miss Fortune bot", tools, output) is True
+    assert handle_line("/build 厄运小姐 下路", tools, output) is True
+    assert handle_line("/matchup Miss Fortune Caitlyn bot 16.10", tools, output) is True
+    assert handle_line("/matchup 盖伦 菲奥娜 上单", tools, output) is True
+
+    assert tools.calls == [
+        ("get_champion_stats", ("Miss Fortune",), {"role": "bot", "patch": "16.10"}),
+        ("get_build_recommendation", ("Miss Fortune", "bot"), {"patch": None}),
+        ("get_build_recommendation", ("厄运小姐", "bot"), {"patch": None}),
+        ("get_matchup", ("Miss Fortune", "Caitlyn", "bot"), {"patch": "16.10"}),
+        ("get_matchup", ("盖伦", "菲奥娜", "top"), {"patch": None}),
+    ]
+
+
 def test_refresh_command_parses_batch_options():
     tools = FakeTools()
 
