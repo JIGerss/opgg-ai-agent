@@ -13,6 +13,16 @@ def normalize_role(role: str | None) -> str | None:
     if role is None:
         return None
     mapping = {
+        "上单": "top",
+        "上路": "top",
+        "打野": "jungle",
+        "野区": "jungle",
+        "中单": "mid",
+        "中路": "mid",
+        "下路": "bot",
+        "射手": "bot",
+        "辅助": "support",
+        "辅佐": "support",
         "middle": "mid",
         "midlane": "mid",
         "jungle": "jungle",
@@ -26,6 +36,22 @@ def normalize_role(role: str | None) -> str | None:
     }
     key = role.strip().lower()
     return mapping.get(key, key)
+
+
+ROLE_LABELS = {
+    "top": "上单",
+    "jungle": "打野",
+    "mid": "中单",
+    "bot": "下路",
+    "support": "辅助",
+}
+
+
+def role_label(role: str | None) -> str | None:
+    normalized = normalize_role(role)
+    if normalized is None:
+        return None
+    return ROLE_LABELS.get(normalized, role)
 
 
 def normalize_champion(name: str) -> str:

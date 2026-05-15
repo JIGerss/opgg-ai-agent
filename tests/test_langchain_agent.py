@@ -77,7 +77,9 @@ def test_create_lol_langchain_tools_exposes_agent_tool_contract(tmp_path):
         "rebuild_vector_index",
     ]
     stats = tools[0].invoke({"champion": "Ahri", "role": "mid"})
-    assert stats["champion"] == "Ahri"
+    assert stats["champion"] == "阿狸"
+    assert stats["champion_id"] == "Ahri"
+    assert stats["role_label"] == "中单"
     assert stats["source"] == "opgg"
 
 
@@ -98,7 +100,8 @@ def test_langchain_workflow_uses_model_and_preserves_answer_schema(tmp_path):
     assert "emerald_plus 表示翡翠及以上" in model.messages[0][0].content
     assert answer["llm"]["input"]["system_prompt"] == model.messages[0][0].content
     assert answer["llm"]["input"]["question"] == "Ahri mid 胜率怎么样"
-    assert answer["llm"]["input"]["local_data"]["champion"] == "Ahri"
+    assert answer["llm"]["input"]["local_data"]["champion"] == "阿狸"
+    assert answer["llm"]["input"]["local_data"]["champion_id"] == "Ahri"
     assert "胜率" in answer["llm"]["input"]["fallback_answer"]
     assert answer["llm"]["output"]["answer"] == answer["answer"]
 
@@ -114,7 +117,8 @@ def test_langchain_workflow_falls_back_without_model(tmp_path):
     assert "版本 14.10" in answer["answer"]
     assert answer["generation"] == {"used": False, "provider": "langchain"}
     assert answer["rag"]["mode"] == "structured"
-    assert answer["rag"]["context"]["champion"] == "Ahri"
+    assert answer["rag"]["context"]["champion"] == "阿狸"
+    assert answer["rag"]["context"]["champion_id"] == "Ahri"
     assert answer["llm"]["input"] is None
     assert answer["llm"]["output"]["answer"] == answer["answer"]
 
@@ -174,8 +178,10 @@ def test_langchain_workflow_routes_chinese_build_question_to_structured_snapshot
     answer = workflow.ask("上单盖伦出什么？")
 
     assert answer["rag"]["mode"] == "structured"
-    assert answer["data"]["champion"] == "Garen"
+    assert answer["data"]["champion"] == "盖伦"
+    assert answer["data"]["champion_id"] == "Garen"
     assert answer["data"]["role"] == "top"
+    assert answer["data"]["role_label"] == "上单"
     assert answer["data"]["builds"][0]["items"] == ["Stridebreaker", "Phantom Dancer"]
 
 

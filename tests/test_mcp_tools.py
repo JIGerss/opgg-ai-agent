@@ -28,9 +28,11 @@ def test_mcp_tool_get_champion_stats_returns_stable_schema(tmp_path):
     result = tools.get_champion_stats("Ahri", role="mid")
 
     assert result == {
-        "champion": "Ahri",
+        "champion": "阿狸",
         "role": "mid",
         "patch": "14.10",
+        "champion_id": "Ahri",
+        "role_label": "中单",
         "region": "global",
         "tier": "emerald_plus",
         "source": "opgg",

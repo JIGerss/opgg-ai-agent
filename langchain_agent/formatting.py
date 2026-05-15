@@ -6,8 +6,10 @@ from typing import Any
 def summarize_structured(data: dict[str, Any]) -> str:
     if "matchup" in data:
         rate = data["matchup"]["win_rate"]
+        role = data.get("role_label") or data.get("role")
+        opponent = data.get("opponent_label") or data.get("opponent")
         return (
-            f"{data['champion']} {data['role']} 对线 {data['opponent']} 的胜率是 {rate:.1%}。"
+            f"{data['champion']} {role} 对线 {opponent} 的胜率是 {rate:.1%}。"
             f"数据版本 {data.get('patch')}，来源 {data.get('source')}，更新时间 {data.get('freshness')}。"
         )
     if data.get("type") == "top_champions":
@@ -20,8 +22,9 @@ def summarize_structured(data: dict[str, Any]) -> str:
     build_text = ""
     if data.get("builds"):
         build_text = f" 推荐出装：{', '.join(data['builds'][0]['items'])}。"
+    role = data.get("role_label") or data.get("role")
     return (
-        f"{data['champion']} {data['role']} 在版本 {data.get('patch')} 的胜率是 "
+        f"{data['champion']} {role} 在版本 {data.get('patch')} 的胜率是 "
         f"{stats.get('win_rate', 0):.1%}。{build_text}"
         f"数据来源 {data.get('source')}，更新时间 {data.get('freshness')}。"
     )

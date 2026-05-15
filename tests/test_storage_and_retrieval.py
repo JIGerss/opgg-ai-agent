@@ -67,8 +67,10 @@ def test_store_upserts_snapshot_and_retriever_prefers_structured_stats(tmp_path)
     result = retriever.answer_structured("Global Emerald+ 当前版本 Ahri mid 胜率和推荐出装")
 
     assert result is not None
-    assert result["champion"] == "Ahri"
+    assert result["champion"] == "阿狸"
+    assert result["champion_id"] == "Ahri"
     assert result["role"] == "mid"
+    assert result["role_label"] == "中单"
     assert result["stats"]["win_rate"] == 0.518
     assert result["builds"][0]["items"] == ["Malignance", "Sorcerer's Shoes"]
     assert result["source"] == "opgg"
@@ -86,8 +88,10 @@ def test_chinese_build_question_uses_structured_sqlite_snapshot(tmp_path):
     result = retriever.answer_structured("上单盖伦出什么？")
 
     assert result is not None
-    assert result["champion"] == "Garen"
+    assert result["champion"] == "盖伦"
+    assert result["champion_id"] == "Garen"
     assert result["role"] == "top"
+    assert result["role_label"] == "上单"
     assert result["builds"][0]["items"] == ["Stridebreaker", "Phantom Dancer", "Dead Man's Plate"]
 
 
@@ -96,20 +100,20 @@ def test_chinese_build_search_applies_champion_role_and_build_filters(tmp_path):
     index = LocalVectorIndex(tmp_path / "vectors.json")
     store.initialize()
     store.upsert_snapshot(_snapshot())
-    store.upsert_chunks(index.upsert_chunks_from_snapshot(_snapshot()))
+    store.upsert_chunks(index.upsert_chunks_from_snapshot(_snapshot(), champion_label="阿狸"))
     store.upsert_snapshot(_garen_snapshot())
-    store.upsert_chunks(index.upsert_chunks_from_snapshot(_garen_snapshot()))
+    store.upsert_chunks(index.upsert_chunks_from_snapshot(_garen_snapshot(), champion_label="盖伦"))
 
     results = HybridRetriever(store, index).search("上单盖伦出什么？", limit=3)
 
     assert results
-    assert {result["metadata"]["champion"] for result in results} == {"Garen"}
+    assert {result["metadata"]["champion"] for result in results} == {"盖伦"}
     assert {result["metadata"]["champion_id"] for result in results} == {"Garen"}
     assert {result["metadata"]["role"] for result in results} == {"top"}
     assert {result["metadata"]["section"] for result in results} == {"build"}
 
 
-def test_chinese_build_search_falls_back_to_filtered_chunks_when_scores_are_empty(tmp_path):
+def test_chinese_build_search_scores_chinese_chunks(tmp_path):
     store = SQLiteStore(tmp_path / "lol.db")
     index = LocalVectorIndex(tmp_path / "vectors.json")
     store.initialize()
@@ -127,6 +131,33 @@ def test_chinese_build_search_falls_back_to_filtered_chunks_when_scores_are_empt
     store.upsert_chunks(index.upsert_chunks_from_snapshot(snapshot, champion_label="盖伦"))
 
     results = HybridRetriever(store, index).search("上单盖伦出什么？", limit=3)
+
+    assert len(results) == 1
+    assert results[0]["metadata"]["champion_id"] == "Garen"
+    assert results[0]["metadata"]["section"] == "build"
+    assert results[0]["metadata"]["retrieval"] == "bm25"
+
+
+def test_chinese_build_search_uses_metadata_fallback_when_rankers_miss(tmp_path):
+    store = SQLiteStore(tmp_path / "lol.db")
+    index = LocalVectorIndex(tmp_path / "vectors.json")
+    store.initialize()
+    snapshot = ChampionSnapshot(
+        patch="16.10",
+        region="global",
+        tier="emerald_plus",
+        champion="Garen",
+        role="top",
+        fetched_at=datetime(2026, 5, 14, 7, 0, tzinfo=UTC),
+        stats=ChampionStats(win_rate=0.521, pick_rate=0.072, ban_rate=0.032, games=99881),
+        builds=[Build(items=["挺进破坏者"], win_rate=0.548, pick_rate=0.311)],
+    )
+    store.upsert_snapshot(snapshot)
+    store.upsert_chunks(build_chunks_for_snapshot(snapshot, champion_label="盖伦"))
+    retriever = HybridRetriever(store, index)
+    retriever.bm25.search = lambda *args, **kwargs: []
+
+    results = retriever.search("上单盖伦出什么？", limit=3)
 
     assert len(results) == 1
     assert results[0]["metadata"]["champion_id"] == "Garen"
@@ -168,9 +199,11 @@ def test_bm25_retriever_scores_and_filters_sqlite_chunks(tmp_path):
 
 
 def test_chunks_use_chinese_user_facing_text():
-    chunks = build_chunks_for_snapshot(_snapshot())
+    chunks = build_chunks_for_snapshot(_snapshot(), champion_label="阿狸")
     by_section = {chunk.metadata["section"]: chunk.text for chunk in chunks}
 
+    assert all("mid" not in chunk.text for chunk in chunks)
+    assert all(chunk.metadata["role_label"] == "中单" for chunk in chunks)
     assert "胜率 51.8%" in by_section["stats"]
     assert "推荐出装 #1" in by_section["build"]
     assert "符文页 #1" in by_section["runes"]
@@ -306,7 +339,7 @@ def test_store_canonicalizes_snapshot_champion_id_and_alias_queries(tmp_path):
     by_english = store.latest_snapshot(champion="Garen", role="top")
     by_chinese = store.latest_snapshot(champion="盖伦", role="top")
     assert canonical.champion == "Garen"
-    assert by_english["champion"] == "Garen"
+    assert by_english["champion"] == "盖伦"
     assert by_english["champion_id"] == "Garen"
     assert by_chinese["champion_id"] == "Garen"
 
@@ -327,6 +360,7 @@ def test_chunks_include_canonical_id_and_bilingual_entity_text():
     build_chunk = next(chunk for chunk in chunks if chunk.metadata["section"] == "build")
 
     assert build_chunk.metadata["champion_id"] == "Garen"
-    assert build_chunk.metadata["champion"] == "Garen"
+    assert build_chunk.metadata["champion"] == "盖伦"
     assert build_chunk.metadata["champion_label"] == "盖伦"
-    assert "Garen（盖伦） top 推荐出装" in build_chunk.text
+    assert build_chunk.metadata["role_label"] == "上单"
+    assert "盖伦 上单 推荐出装" in build_chunk.text

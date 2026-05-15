@@ -6,7 +6,7 @@ from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
-from ingestion.models import utc_now
+from ingestion.models import role_label, utc_now
 from ingestion.models import Champion, ChampionSnapshot, DocumentChunk, Matchup, normalize_role
 from retrieval.entity_aliases import ChampionAliasResolver, EntityAlias, DEFAULT_CHAMPION_ALIAS_OVERLAY
 
@@ -199,6 +199,8 @@ class SQLiteStore:
 
     def upsert_snapshot(self, snapshot: ChampionSnapshot) -> None:
         snapshot = self.canonicalize_snapshot(snapshot)
+        champion_id = snapshot.champion
+        champion_display = self.champion_display_name(champion_id) or champion_id
         role = normalize_role(snapshot.role) or snapshot.role
         with self.connect() as conn:
             conn.execute(
@@ -220,8 +222,8 @@ class SQLiteStore:
                 """,
                 (
                     snapshot.patch,
-                    snapshot.champion,
-                    snapshot.champion,
+                    champion_id,
+                    champion_display,
                     role,
                     snapshot.region,
                     snapshot.tier,
@@ -289,13 +291,17 @@ class SQLiteStore:
         snapshot = self.latest_snapshot(champion=champion, role=role, patch=patch)
         if not snapshot:
             return None
+        opponent_id = self.champion_alias_resolver().resolve(opponent) or opponent
         for matchup in snapshot["matchups"]:
-            if matchup["opponent"].lower() == opponent.lower():
+            if matchup["opponent"].lower() == opponent_id.lower():
                 return {
                     **snapshot_metadata(snapshot),
                     "champion": snapshot["champion"],
+                    "champion_id": snapshot["champion_id"],
                     "opponent": matchup["opponent"],
+                    "opponent_label": self.champion_display_name(matchup["opponent"]) or matchup["opponent"],
                     "role": snapshot["role"],
+                    "role_label": role_label(snapshot["role"]),
                     "matchup": matchup,
                 }
         return None
@@ -427,6 +433,7 @@ class SQLiteStore:
             "champion_id": row["champion_id"] if "champion_id" in keys and row["champion_id"] else row["champion"],
             "champion": row["champion"],
             "role": row["role"],
+            "role_label": role_label(row["role"]),
             "region": row["region"],
             "tier": row["tier"],
             "source": row["source"],
@@ -443,11 +450,39 @@ class SQLiteStore:
         if "champion_id" not in snapshot_columns:
             conn.execute("ALTER TABLE champion_snapshots ADD COLUMN champion_id TEXT")
         conn.execute("UPDATE champion_snapshots SET champion_id = champion WHERE champion_id IS NULL OR champion_id = ''")
+        self._backfill_snapshot_display_names(conn)
+
+    def _backfill_snapshot_display_names(self, conn: sqlite3.Connection) -> None:
+        overlay = dict(DEFAULT_CHAMPION_ALIAS_OVERLAY)
+        for row in conn.execute("SELECT id, name, title FROM champions").fetchall():
+            overlay[row["id"]] = row["id"]
+            overlay[row["name"]] = row["id"]
+            overlay[row["title"]] = row["id"]
+        for row in conn.execute(
+            """
+            SELECT alias, canonical_id
+            FROM entity_aliases
+            WHERE entity_type = 'champion'
+            """
+        ).fetchall():
+            overlay[row["alias"]] = row["canonical_id"]
+        resolver = ChampionAliasResolver.from_overlay(overlay)
+        rows = conn.execute("SELECT rowid, champion_id, champion FROM champion_snapshots").fetchall()
+        for row in rows:
+            champion_id = resolver.resolve(row["champion_id"]) or resolver.resolve(row["champion"]) or row["champion_id"] or row["champion"]
+            champion_display = resolver.display_name(champion_id) or row["champion"]
+            if champion_id != row["champion_id"] or champion_display != row["champion"]:
+                conn.execute(
+                    "UPDATE champion_snapshots SET champion_id = ?, champion = ? WHERE rowid = ?",
+                    (champion_id, champion_display, row["rowid"]),
+                )
 
 
 def snapshot_metadata(snapshot: dict[str, Any]) -> dict[str, str]:
     return {
         "patch": snapshot["patch"],
+        "champion_id": snapshot.get("champion_id", snapshot.get("champion", "")),
+        "role_label": role_label(snapshot.get("role")) or snapshot.get("role", ""),
         "region": snapshot["region"],
         "tier": snapshot["tier"],
         "source": snapshot["source"],

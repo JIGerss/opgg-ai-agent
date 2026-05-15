@@ -55,4 +55,20 @@ class BM25Retriever:
 
 
 def _tokenize(text: str) -> list[str]:
-    return re.findall(r"[a-zA-Z0-9']+", text.lower())
+    tokens: list[str] = []
+    for match in re.finditer(r"[a-zA-Z0-9']+|[\u4e00-\u9fff]+", text.lower()):
+        value = match.group(0)
+        if re.fullmatch(r"[\u4e00-\u9fff]+", value):
+            tokens.extend(_cjk_ngrams(value))
+        else:
+            tokens.append(value)
+    return tokens
+
+
+def _cjk_ngrams(value: str) -> list[str]:
+    tokens = list(value)
+    for size in (2, 3, 4):
+        tokens.extend(value[index : index + size] for index in range(0, max(len(value) - size + 1, 0)))
+    if len(value) > 1:
+        tokens.append(value)
+    return tokens

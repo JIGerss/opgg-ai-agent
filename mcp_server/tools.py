@@ -115,7 +115,7 @@ def _snapshot_from_dict(data: dict[str, Any]) -> ChampionSnapshot:
         patch=data["patch"],
         region=data["region"],
         tier=data["tier"],
-        champion=data["champion"],
+        champion=data.get("champion_id") or data["champion"],
         role=data["role"],
         fetched_at=datetime.fromisoformat(data["freshness"]),
         stats=ChampionStats(**stats) if stats else None,
