@@ -45,7 +45,7 @@ class HybridRetriever:
         parsed = parse_question(query, resolver=self.store.champion_alias_resolver())
         metadata_filter = dict(filters or {})
         if parsed.champion:
-            metadata_filter.setdefault("champion", parsed.champion)
+            metadata_filter.setdefault("champion_id", parsed.champion)
         if parsed.role:
             metadata_filter.setdefault("role", normalize_role(parsed.role) or parsed.role)
         if parsed.patch:
@@ -62,7 +62,10 @@ class HybridRetriever:
             chunk.to_dict()
             for chunk in self.vector_index.search(query, filters=metadata_filter, limit=limit * 2, expand_terms=expand_terms)
         ]
-        return _fuse_results([("bm25", bm25_results, 0.55), ("vector", vector_results, 0.45)], limit=limit)
+        fused = _fuse_results([("bm25", bm25_results, 0.55), ("vector", vector_results, 0.45)], limit=limit)
+        if fused:
+            return fused
+        return _metadata_fallback(self.store.search_chunks(metadata_filter, limit=limit))
 
     def latest_metadata(self) -> dict[str, str] | None:
         snapshot = self.store.latest_snapshot()
@@ -103,3 +106,14 @@ def _fuse_results(result_sets: list[tuple[str, list[dict[str, Any]], float]], li
     for result in ranked:
         result["metadata"].pop("_best_source_score", None)
     return ranked[:limit]
+
+
+def _metadata_fallback(chunks) -> list[dict[str, Any]]:
+    results = []
+    for chunk in chunks:
+        payload = chunk.to_dict()
+        payload["metadata"]["retrieval"] = "metadata"
+        payload["metadata"]["retrieval_sources"] = ["metadata"]
+        payload["metadata"]["score"] = 0.0
+        results.append(payload)
+    return results

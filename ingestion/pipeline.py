@@ -87,8 +87,10 @@ class RefreshPipeline:
                 self.store.record_refresh_attempt(source="opgg", champion=champion, role=role, status="running")
                 try:
                     snapshot = self.opgg.fetch_champion_snapshot(champion, role)
+                    snapshot = self.store.canonicalize_snapshot(snapshot)
+                    champion_label = self.store.champion_display_name(snapshot.champion)
                     self.store.upsert_snapshot(snapshot)
-                    self.store.upsert_chunks(self.vector_index.upsert_chunks_from_snapshot(snapshot))
+                    self.store.upsert_chunks(self.vector_index.upsert_chunks_from_snapshot(snapshot, champion_label=champion_label))
                     self.store.record_refresh_attempt(
                         source="opgg",
                         champion=champion,

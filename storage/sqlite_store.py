@@ -2,11 +2,12 @@ from __future__ import annotations
 
 import json
 import sqlite3
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
 from ingestion.models import utc_now
-from ingestion.models import Champion, ChampionSnapshot, DocumentChunk, normalize_role
+from ingestion.models import Champion, ChampionSnapshot, DocumentChunk, Matchup, normalize_role
 from retrieval.entity_aliases import ChampionAliasResolver, EntityAlias, DEFAULT_CHAMPION_ALIAS_OVERLAY
 
 
@@ -31,6 +32,7 @@ class SQLiteStore:
                 );
                 CREATE TABLE IF NOT EXISTS champion_snapshots (
                     patch TEXT NOT NULL,
+                    champion_id TEXT,
                     champion TEXT NOT NULL,
                     role TEXT NOT NULL,
                     region TEXT NOT NULL,
@@ -81,6 +83,7 @@ class SQLiteStore:
                 );
                 """
             )
+            self._ensure_schema(conn)
 
     def connect(self) -> sqlite3.Connection:
         conn = sqlite3.connect(self.path)
@@ -182,17 +185,31 @@ class SQLiteStore:
             overlay[alias.alias] = alias.canonical_id
         return ChampionAliasResolver.from_overlay(overlay)
 
+    def champion_display_name(self, champion_id: str) -> str | None:
+        return self.champion_alias_resolver().display_name(champion_id)
+
+    def canonicalize_snapshot(self, snapshot: ChampionSnapshot) -> ChampionSnapshot:
+        resolver = self.champion_alias_resolver()
+        champion_id = resolver.resolve(snapshot.champion) or snapshot.champion
+        matchups = [
+            replace(matchup, opponent=resolver.resolve(matchup.opponent) or matchup.opponent)
+            for matchup in snapshot.matchups
+        ]
+        return replace(snapshot, champion=champion_id, matchups=matchups)
+
     def upsert_snapshot(self, snapshot: ChampionSnapshot) -> None:
+        snapshot = self.canonicalize_snapshot(snapshot)
         role = normalize_role(snapshot.role) or snapshot.role
         with self.connect() as conn:
             conn.execute(
                 """
                 INSERT INTO champion_snapshots (
-                    patch, champion, role, region, tier, source, fetched_at,
+                    patch, champion_id, champion, role, region, tier, source, fetched_at,
                     stats_json, builds_json, runes_json, skills_json, matchups_json
                 )
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 ON CONFLICT(patch, champion, role, region, tier) DO UPDATE SET
+                    champion_id=excluded.champion_id,
                     source=excluded.source,
                     fetched_at=excluded.fetched_at,
                     stats_json=excluded.stats_json,
@@ -203,6 +220,7 @@ class SQLiteStore:
                 """,
                 (
                     snapshot.patch,
+                    snapshot.champion,
                     snapshot.champion,
                     role,
                     snapshot.region,
@@ -233,8 +251,9 @@ class SQLiteStore:
         clauses: list[str] = []
         args: list[Any] = []
         if champion:
-            clauses.append("lower(champion) = lower(?)")
-            args.append(champion)
+            champion_id = self.champion_alias_resolver().resolve(champion) or champion
+            clauses.append("(lower(champion_id) = lower(?) OR lower(champion) = lower(?))")
+            args.extend([champion_id, champion_id])
         if role:
             clauses.append("role = ?")
             args.append(normalize_role(role))
@@ -402,8 +421,10 @@ class SQLiteStore:
 
     @staticmethod
     def _snapshot_row_to_dict(row: sqlite3.Row) -> dict[str, Any]:
+        keys = row.keys()
         return {
             "patch": row["patch"],
+            "champion_id": row["champion_id"] if "champion_id" in keys and row["champion_id"] else row["champion"],
             "champion": row["champion"],
             "role": row["role"],
             "region": row["region"],
@@ -416,6 +437,12 @@ class SQLiteStore:
             "skills": json.loads(row["skills_json"]) if row["skills_json"] else None,
             "matchups": json.loads(row["matchups_json"]),
         }
+
+    def _ensure_schema(self, conn: sqlite3.Connection) -> None:
+        snapshot_columns = {row["name"] for row in conn.execute("PRAGMA table_info(champion_snapshots)").fetchall()}
+        if "champion_id" not in snapshot_columns:
+            conn.execute("ALTER TABLE champion_snapshots ADD COLUMN champion_id TEXT")
+        conn.execute("UPDATE champion_snapshots SET champion_id = champion WHERE champion_id IS NULL OR champion_id = ''")
 
 
 def snapshot_metadata(snapshot: dict[str, Any]) -> dict[str, str]:

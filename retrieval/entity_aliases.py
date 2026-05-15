@@ -131,6 +131,12 @@ class ChampionAliasResolver:
                 found.append(champion_id)
         return found
 
+    def display_name(self, canonical_id: str) -> str | None:
+        aliases = [alias for alias, target in self.aliases.items() if target == canonical_id and _contains_cjk(alias)]
+        if not aliases:
+            return None
+        return min(aliases, key=len)
+
 
 def default_champion_alias_resolver() -> ChampionAliasResolver:
     return ChampionAliasResolver.from_overlay(DEFAULT_CHAMPION_ALIAS_OVERLAY)

@@ -92,7 +92,8 @@ class LolTools:
         snapshots = self.store.list_snapshots(limit=100000)
         chunks = []
         for snapshot in snapshots:
-            chunks.extend(build_chunks_for_snapshot(_snapshot_from_dict(snapshot)))
+            snapshot_model = _snapshot_from_dict(snapshot)
+            chunks.extend(build_chunks_for_snapshot(snapshot_model, champion_label=self.store.champion_display_name(snapshot_model.champion)))
         if chunks:
             self.store.upsert_chunks(chunks)
         return chunks

@@ -104,8 +104,34 @@ def test_chinese_build_search_applies_champion_role_and_build_filters(tmp_path):
 
     assert results
     assert {result["metadata"]["champion"] for result in results} == {"Garen"}
+    assert {result["metadata"]["champion_id"] for result in results} == {"Garen"}
     assert {result["metadata"]["role"] for result in results} == {"top"}
     assert {result["metadata"]["section"] for result in results} == {"build"}
+
+
+def test_chinese_build_search_falls_back_to_filtered_chunks_when_scores_are_empty(tmp_path):
+    store = SQLiteStore(tmp_path / "lol.db")
+    index = LocalVectorIndex(tmp_path / "vectors.json")
+    store.initialize()
+    snapshot = ChampionSnapshot(
+        patch="16.10",
+        region="global",
+        tier="emerald_plus",
+        champion="Garen",
+        role="top",
+        fetched_at=datetime(2026, 5, 14, 7, 0, tzinfo=UTC),
+        stats=ChampionStats(win_rate=0.521, pick_rate=0.072, ban_rate=0.032, games=99881),
+        builds=[Build(items=["挺进破坏者"], win_rate=0.548, pick_rate=0.311)],
+    )
+    store.upsert_snapshot(snapshot)
+    store.upsert_chunks(index.upsert_chunks_from_snapshot(snapshot, champion_label="盖伦"))
+
+    results = HybridRetriever(store, index).search("上单盖伦出什么？", limit=3)
+
+    assert len(results) == 1
+    assert results[0]["metadata"]["champion_id"] == "Garen"
+    assert results[0]["metadata"]["section"] == "build"
+    assert results[0]["metadata"]["retrieval"] == "metadata"
 
 
 def test_answerer_includes_patch_source_and_freshness(tmp_path):
@@ -252,3 +278,55 @@ def test_store_persists_entity_aliases_and_builds_champion_resolver(tmp_path):
     assert resolver.resolve("盖伦") == "Garen"
     assert resolver.resolve("德玛西亚之力") == "Garen"
     assert resolver.find_champions("上单盖伦出什么") == ["Garen"]
+
+
+def test_store_canonicalizes_snapshot_champion_id_and_alias_queries(tmp_path):
+    store = SQLiteStore(tmp_path / "lol.db")
+    store.initialize()
+    store.upsert_entity_aliases(
+        [
+            EntityAlias(entity_type="champion", alias="盖伦", canonical_id="Garen", locale="zh_CN", source="datadragon"),
+            EntityAlias(entity_type="champion", alias="Garen", canonical_id="Garen", locale="en_US", source="datadragon"),
+        ]
+    )
+    localized_snapshot = ChampionSnapshot(
+        patch="16.10",
+        region="global",
+        tier="emerald_plus",
+        champion="盖伦",
+        role="top",
+        fetched_at=datetime(2026, 5, 14, 7, 0, tzinfo=UTC),
+        stats=ChampionStats(win_rate=0.521, pick_rate=0.072, ban_rate=0.032, games=99881),
+        builds=[Build(items=["挺进破坏者"], win_rate=0.548, pick_rate=0.311)],
+    )
+
+    canonical = store.canonicalize_snapshot(localized_snapshot)
+    store.upsert_snapshot(canonical)
+
+    by_english = store.latest_snapshot(champion="Garen", role="top")
+    by_chinese = store.latest_snapshot(champion="盖伦", role="top")
+    assert canonical.champion == "Garen"
+    assert by_english["champion"] == "Garen"
+    assert by_english["champion_id"] == "Garen"
+    assert by_chinese["champion_id"] == "Garen"
+
+
+def test_chunks_include_canonical_id_and_bilingual_entity_text():
+    snapshot = ChampionSnapshot(
+        patch="16.10",
+        region="global",
+        tier="emerald_plus",
+        champion="Garen",
+        role="top",
+        fetched_at=datetime(2026, 5, 14, 7, 0, tzinfo=UTC),
+        stats=ChampionStats(win_rate=0.521, pick_rate=0.072, ban_rate=0.032, games=99881),
+        builds=[Build(items=["挺进破坏者"], win_rate=0.548, pick_rate=0.311)],
+    )
+
+    chunks = build_chunks_for_snapshot(snapshot, champion_label="盖伦")
+    build_chunk = next(chunk for chunk in chunks if chunk.metadata["section"] == "build")
+
+    assert build_chunk.metadata["champion_id"] == "Garen"
+    assert build_chunk.metadata["champion"] == "Garen"
+    assert build_chunk.metadata["champion_label"] == "盖伦"
+    assert "Garen（盖伦） top 推荐出装" in build_chunk.text
