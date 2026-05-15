@@ -95,7 +95,7 @@ class LolTools:
             snapshot_model = _snapshot_from_dict(snapshot)
             chunks.extend(build_chunks_for_snapshot(snapshot_model, champion_label=self.store.champion_display_name(snapshot_model.champion)))
         if chunks:
-            self.store.upsert_chunks(chunks)
+            self.store.replace_chunks(chunks)
         return chunks
 
 

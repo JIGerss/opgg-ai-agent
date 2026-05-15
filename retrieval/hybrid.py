@@ -45,18 +45,20 @@ class HybridRetriever:
         parsed = parse_question(query, resolver=self.store.champion_alias_resolver())
         metadata_filter = dict(filters or {})
         if parsed.champion:
-            metadata_filter.setdefault("champion_id", parsed.champion)
+            metadata_filter.setdefault("champion_id", self.store.canonical_champion_id(parsed.champion))
         if parsed.role:
             metadata_filter.setdefault("role", normalize_role(parsed.role) or parsed.role)
         if parsed.patch:
             metadata_filter.setdefault("patch", parsed.patch)
+        if parsed.opponent:
+            metadata_filter.setdefault("opponent_id", self.store.canonical_champion_id(parsed.opponent))
         if parsed.wants_build and parsed.role and parsed.champion and not parsed.opponent:
             metadata_filter.setdefault("section", "build")
         elif parsed.wants_matchup and not parsed.wants_build:
             metadata_filter.setdefault("section", "matchup")
         expand_terms = []
         if parsed.champion:
-            expand_terms = [edge["target_id"] for edge in self.store.graph_neighbors("champion", parsed.champion, limit=10)]
+            expand_terms = [edge["target_id"] for edge in self.store.graph_neighbors("champion", self.store.canonical_champion_id(parsed.champion), limit=10)]
         bm25_results = self.bm25.search(query, filters=metadata_filter, limit=limit * 2, expand_terms=expand_terms)
         vector_results = [
             chunk.to_dict()

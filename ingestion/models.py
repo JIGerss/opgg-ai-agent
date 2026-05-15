@@ -120,9 +120,13 @@ class Matchup:
     opponent: str
     win_rate: float
     games: int
+    opponent_id: str | None = None
 
     def to_dict(self) -> dict[str, Any]:
-        return asdict(self)
+        data = asdict(self)
+        if data["opponent_id"] is None:
+            data.pop("opponent_id")
+        return data
 
 
 @dataclass(frozen=True)

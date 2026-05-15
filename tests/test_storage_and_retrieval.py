@@ -113,6 +113,41 @@ def test_chinese_build_search_applies_champion_role_and_build_filters(tmp_path):
     assert {result["metadata"]["section"] for result in results} == {"build"}
 
 
+def test_chinese_matchup_search_filters_opponent_id(tmp_path):
+    store = SQLiteStore(tmp_path / "lol.db")
+    index = LocalVectorIndex(tmp_path / "vectors.json")
+    store.initialize()
+    store.upsert_entity_aliases(
+        [
+            EntityAlias(entity_type="champion", alias="盖伦", canonical_id="Garen", locale="zh_CN", source="datadragon"),
+            EntityAlias(entity_type="champion", alias="菲奥娜", canonical_id="Fiora", locale="zh_CN", source="datadragon"),
+            EntityAlias(entity_type="champion", alias="贾克斯", canonical_id="Jax", locale="zh_CN", source="datadragon"),
+        ]
+    )
+    snapshot = ChampionSnapshot(
+        patch="16.10",
+        region="global",
+        tier="emerald_plus",
+        champion="Garen",
+        role="top",
+        fetched_at=datetime(2026, 5, 14, 7, 0, tzinfo=UTC),
+        matchups=[
+            Matchup(opponent="Fiora", win_rate=0.486, games=4321),
+            Matchup(opponent="Jax", win_rate=0.42, games=730),
+        ],
+    )
+    snapshot = store.canonicalize_snapshot(snapshot)
+    store.upsert_snapshot(snapshot)
+    store.upsert_chunks(index.upsert_chunks_from_snapshot(snapshot, champion_label="盖伦"))
+
+    results = HybridRetriever(store, index).search("盖伦上单打菲奥娜怎么样？", limit=3)
+
+    assert len(results) == 1
+    assert results[0]["metadata"]["opponent"] == "菲奥娜"
+    assert results[0]["metadata"]["opponent_id"] == "Fiora"
+    assert "贾克斯" not in results[0]["text"]
+
+
 def test_chinese_build_search_scores_chinese_chunks(tmp_path):
     store = SQLiteStore(tmp_path / "lol.db")
     index = LocalVectorIndex(tmp_path / "vectors.json")
@@ -311,6 +346,118 @@ def test_store_persists_entity_aliases_and_builds_champion_resolver(tmp_path):
     assert resolver.resolve("盖伦") == "Garen"
     assert resolver.resolve("德玛西亚之力") == "Garen"
     assert resolver.find_champions("上单盖伦出什么") == ["Garen"]
+
+
+def test_champion_display_name_prefers_datadragon_official_name_over_short_overlay(tmp_path):
+    store = SQLiteStore(tmp_path / "lol.db")
+    store.initialize()
+    store.upsert_entity_aliases(
+        [
+            EntityAlias(entity_type="champion", alias="凯特琳", canonical_id="Caitlyn", locale="zh_CN", source="datadragon"),
+            EntityAlias(entity_type="champion", alias="皮城女警", canonical_id="Caitlyn", locale="zh_CN", source="datadragon"),
+        ]
+    )
+
+    assert store.champion_display_name("Caitlyn") == "凯特琳"
+
+
+def test_store_normalizes_opgg_names_to_datadragon_ids_for_display_names(tmp_path):
+    store = SQLiteStore(tmp_path / "lol.db")
+    store.initialize()
+    store.upsert_champions([Champion(id="MissFortune", key="21", name="Miss Fortune", title="", tags=[], blurb="", patch="16.10")])
+    store.upsert_entity_aliases(
+        [
+            EntityAlias(entity_type="champion", alias="厄运小姐", canonical_id="MissFortune", locale="zh_CN", source="datadragon"),
+            EntityAlias(entity_type="champion", alias="赏金猎人", canonical_id="MissFortune", locale="zh_CN", source="datadragon"),
+        ]
+    )
+
+    store.upsert_snapshot(
+        ChampionSnapshot(
+            patch="16.10",
+            region="global",
+            tier="emerald_plus",
+            champion="Miss Fortune",
+            role="bot",
+            fetched_at=datetime(2026, 5, 14, 7, 0, tzinfo=UTC),
+            stats=ChampionStats(win_rate=0.51, pick_rate=0.1, ban_rate=0.03, games=1000),
+        )
+    )
+    snapshot = store.latest_snapshot(champion="女枪", role="下路")
+
+    assert snapshot["champion_id"] == "MissFortune"
+    assert snapshot["champion"] == "厄运小姐"
+
+
+def test_store_initialize_merges_duplicate_rows_after_canonical_display_backfill(tmp_path):
+    db = tmp_path / "lol.db"
+    store = SQLiteStore(db)
+    store.initialize()
+    store.upsert_champions([Champion(id="MissFortune", key="21", name="Miss Fortune", title="", tags=[], blurb="", patch="16.10")])
+    store.upsert_entity_aliases(
+        [EntityAlias(entity_type="champion", alias="厄运小姐", canonical_id="MissFortune", locale="zh_CN", source="datadragon")]
+    )
+    with store.connect() as conn:
+        for champion in ["Miss Fortune", "女枪"]:
+            conn.execute(
+                """
+                INSERT INTO champion_snapshots (
+                    patch, champion_id, champion, role, region, tier, source, fetched_at,
+                    stats_json, builds_json, runes_json, skills_json, matchups_json
+                )
+                VALUES ('16.10', ?, ?, 'bot', 'global', 'emerald_plus', 'opgg', '2026-05-14T07:00:00+00:00',
+                    '{"win_rate": 0.51, "pick_rate": 0.1, "ban_rate": 0.03, "games": 1000}',
+                    '[]', '[]', NULL, '[]')
+                """,
+                (champion, champion),
+            )
+
+    store.initialize()
+
+    snapshots = store.list_snapshots()
+    assert len(snapshots) == 1
+    assert snapshots[0]["champion_id"] == "MissFortune"
+    assert snapshots[0]["champion"] == "厄运小姐"
+
+
+def test_store_localizes_matchup_opponents_and_keeps_canonical_opponent_id(tmp_path):
+    store = SQLiteStore(tmp_path / "lol.db")
+    store.initialize()
+    store.upsert_entity_aliases(
+        [
+            EntityAlias(entity_type="champion", alias="盖伦", canonical_id="Garen", locale="zh_CN", source="datadragon"),
+            EntityAlias(entity_type="champion", alias="菲奥娜", canonical_id="Fiora", locale="zh_CN", source="datadragon"),
+            EntityAlias(entity_type="champion", alias="无双剑姬", canonical_id="Fiora", locale="zh_CN", source="datadragon"),
+        ]
+    )
+
+    store.upsert_snapshot(_garen_snapshot())
+    snapshot = store.latest_snapshot(champion="盖伦", role="上单")
+
+    assert snapshot["champion"] == "盖伦"
+    assert snapshot["champion_id"] == "Garen"
+    assert snapshot["matchups"][0]["opponent"] == "菲奥娜"
+    assert snapshot["matchups"][0]["opponent_id"] == "Fiora"
+
+
+def test_chunks_use_localized_matchup_opponent_text_and_canonical_metadata():
+    snapshot = ChampionSnapshot(
+        patch="16.10",
+        region="global",
+        tier="emerald_plus",
+        champion="Garen",
+        role="top",
+        fetched_at=datetime(2026, 5, 14, 7, 0, tzinfo=UTC),
+        matchups=[Matchup(opponent="菲奥娜", opponent_id="Fiora", win_rate=0.486, games=4321)],
+    )
+
+    chunks = build_chunks_for_snapshot(snapshot, champion_label="盖伦")
+    matchup_chunk = next(chunk for chunk in chunks if chunk.metadata["section"] == "matchup")
+
+    assert "对线 菲奥娜" in matchup_chunk.text
+    assert "Fiora" not in matchup_chunk.text
+    assert matchup_chunk.metadata["opponent"] == "菲奥娜"
+    assert matchup_chunk.metadata["opponent_id"] == "Fiora"
 
 
 def test_store_initialize_removes_existing_non_chinese_aliases(tmp_path):

@@ -2,6 +2,7 @@ from datetime import UTC, datetime
 
 from config import Settings
 from ingestion.models import Build, ChampionSnapshot, ChampionStats
+from ingestion.models import DocumentChunk
 from langchain_agent.workflow import LangChainLolWorkflow
 from mcp_server.tools import LolTools
 from storage.sqlite_store import SQLiteStore
@@ -108,6 +109,39 @@ def test_mcp_tool_rebuild_vector_index_regenerates_chunks_from_snapshots(tmp_pat
     assert result["chunks_available"] == 2
     assert any("胜率 51.8%" in chunk.text for chunk in chunks)
     assert any("推荐出装 #1" in chunk.text for chunk in chunks)
+
+
+def test_mcp_tool_rebuild_vector_index_replaces_stale_sqlite_chunks(tmp_path):
+    store = SQLiteStore(tmp_path / "lol.db")
+    index = LocalVectorIndex(tmp_path / "vectors.json")
+    store.initialize()
+    store.upsert_chunks(
+        [
+            DocumentChunk(
+                id="stale:chunk",
+                text="阿狸 中单 对线 Malzahar：旧数据。",
+                metadata={"patch": "16.10", "section": "matchup"},
+            )
+        ]
+    )
+    store.upsert_snapshot(
+        ChampionSnapshot(
+            patch="14.10",
+            region="global",
+            tier="emerald_plus",
+            champion="Ahri",
+            role="mid",
+            fetched_at=datetime(2026, 5, 12, 7, 0, tzinfo=UTC),
+            stats=ChampionStats(win_rate=0.518, pick_rate=0.094, ban_rate=0.071, games=186543),
+        )
+    )
+    tools = LolTools(store=store, vector_index=index, settings=Settings())
+
+    tools.rebuild_vector_index()
+    chunks = store.search_chunks(limit=10)
+
+    assert all(chunk.id != "stale:chunk" for chunk in chunks)
+    assert all("Malzahar" not in chunk.text for chunk in chunks)
 
 
 def test_mcp_tool_refresh_status_returns_attempt_summary(tmp_path):

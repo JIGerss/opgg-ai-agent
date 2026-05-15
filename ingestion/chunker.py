@@ -51,6 +51,7 @@ def build_chunks_for_snapshot(snapshot: ChampionSnapshot, champion_label: str | 
             )
         )
     for matchup in snapshot.matchups:
+        opponent_id = matchup.opponent_id or matchup.opponent
         chunks.append(
             _chunk(
                 snapshot,
@@ -58,6 +59,7 @@ def build_chunks_for_snapshot(snapshot: ChampionSnapshot, champion_label: str | 
                 f"{champion_text} {role_text} 对线 {matchup.opponent}："
                 f"胜率 {matchup.win_rate:.1%}，样本 {matchup.games} 场。",
                 opponent=matchup.opponent,
+                opponent_id=opponent_id,
                 champion_label=champion_label,
             )
         )
@@ -70,11 +72,12 @@ def _chunk(
     text: str,
     suffix: str | None = None,
     opponent: str | None = None,
+    opponent_id: str | None = None,
     champion_label: str | None = None,
 ) -> DocumentChunk:
     id_parts = [snapshot.patch, snapshot.champion, snapshot.role, section]
     if opponent:
-        id_parts.append(opponent)
+        id_parts.append(opponent_id or opponent)
     if suffix:
         id_parts.append(suffix)
     visible_role = role_label(snapshot.role) or snapshot.role
@@ -94,4 +97,5 @@ def _chunk(
         metadata["champion_label"] = champion_label
     if opponent:
         metadata["opponent"] = opponent
+        metadata["opponent_id"] = opponent_id or opponent
     return DocumentChunk(id=":".join(id_parts), text=text, metadata=metadata)

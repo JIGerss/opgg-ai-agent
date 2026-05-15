@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import re
 import sqlite3
 from dataclasses import replace
 from pathlib import Path
@@ -9,6 +10,14 @@ from typing import Any
 from ingestion.models import role_label, utc_now
 from ingestion.models import Champion, ChampionSnapshot, DocumentChunk, Matchup, normalize_role
 from retrieval.entity_aliases import ChampionAliasResolver, EntityAlias, DEFAULT_CHAMPION_ALIAS_OVERLAY
+
+INTERNAL_CHAMPION_ID_ALIASES = {
+    "jarvaniv": "JarvanIV",
+    "kaisa": "Kaisa",
+    "khazix": "Khazix",
+    "leesin": "LeeSin",
+    "missfortune": "MissFortune",
+}
 
 
 class SQLiteStore:
@@ -187,16 +196,48 @@ class SQLiteStore:
         return ChampionAliasResolver.from_overlay(overlay)
 
     def champion_display_name(self, champion_id: str) -> str | None:
-        return self.champion_alias_resolver().display_name(champion_id)
+        champion_id = self.canonical_champion_id(champion_id)
+        return self._official_champion_display_name(champion_id) or self.champion_alias_resolver().display_name(champion_id)
+
+    def canonical_champion_id(self, value: str) -> str:
+        resolved = self.champion_alias_resolver().resolve(value) or value
+        normalized = _normalize_entity_key(resolved)
+        with self.connect() as conn:
+            rows = conn.execute("SELECT id FROM champions").fetchall()
+        ids_by_normalized = {_normalize_entity_key(row["id"]): row["id"] for row in rows}
+        return ids_by_normalized.get(normalized) or INTERNAL_CHAMPION_ID_ALIASES.get(normalized) or resolved
+
+    def _official_champion_display_name(self, champion_id: str) -> str | None:
+        with self.connect() as conn:
+            champion = conn.execute("SELECT name FROM champions WHERE id = ?", (champion_id,)).fetchone()
+            if champion and _contains_cjk(champion["name"]):
+                return champion["name"]
+            alias = conn.execute(
+                """
+                SELECT alias
+                FROM entity_aliases
+                WHERE entity_type = 'champion'
+                  AND canonical_id = ?
+                  AND locale = 'zh_CN'
+                  AND source = 'datadragon'
+                ORDER BY length(alias) ASC, alias ASC
+                LIMIT 1
+                """,
+                (champion_id,),
+            ).fetchone()
+        return alias["alias"] if alias else None
 
     def canonicalize_snapshot(self, snapshot: ChampionSnapshot) -> ChampionSnapshot:
         resolver = self.champion_alias_resolver()
-        champion_id = resolver.resolve(snapshot.champion) or snapshot.champion
-        matchups = [
-            replace(matchup, opponent=resolver.resolve(matchup.opponent) or matchup.opponent)
-            for matchup in snapshot.matchups
-        ]
+        champion_id = self.canonical_champion_id(snapshot.champion)
+        matchups = [self._localize_matchup(matchup, resolver) for matchup in snapshot.matchups]
         return replace(snapshot, champion=champion_id, matchups=matchups)
+
+    def _localize_matchup(self, matchup: Matchup, resolver: ChampionAliasResolver | None = None) -> Matchup:
+        resolver = resolver or self.champion_alias_resolver()
+        opponent_id = self.canonical_champion_id(matchup.opponent_id or matchup.opponent)
+        opponent_display = self.champion_display_name(opponent_id) or (matchup.opponent if _contains_cjk(matchup.opponent) else opponent_id)
+        return replace(matchup, opponent=opponent_display, opponent_id=opponent_id)
 
     def upsert_snapshot(self, snapshot: ChampionSnapshot) -> None:
         snapshot = self.canonicalize_snapshot(snapshot)
@@ -250,11 +291,22 @@ class SQLiteStore:
                 [(chunk.id, chunk.text, json.dumps(chunk.metadata)) for chunk in chunks],
             )
 
+    def replace_chunks(self, chunks: list[DocumentChunk]) -> None:
+        with self.connect() as conn:
+            conn.execute("DELETE FROM document_chunks")
+            conn.executemany(
+                """
+                INSERT INTO document_chunks (id, text, metadata_json)
+                VALUES (?, ?, ?)
+                """,
+                [(chunk.id, chunk.text, json.dumps(chunk.metadata)) for chunk in chunks],
+            )
+
     def latest_snapshot(self, champion: str | None = None, role: str | None = None, patch: str | None = None) -> dict[str, Any] | None:
         clauses: list[str] = []
         args: list[Any] = []
         if champion:
-            champion_id = self.champion_alias_resolver().resolve(champion) or champion
+            champion_id = self.canonical_champion_id(champion)
             clauses.append("(lower(champion_id) = lower(?) OR lower(champion) = lower(?))")
             args.extend([champion_id, champion_id])
         if role:
@@ -292,15 +344,17 @@ class SQLiteStore:
         snapshot = self.latest_snapshot(champion=champion, role=role, patch=patch)
         if not snapshot:
             return None
-        opponent_id = self.champion_alias_resolver().resolve(opponent) or opponent
+        opponent_id = self.canonical_champion_id(opponent)
         for matchup in snapshot["matchups"]:
-            if matchup["opponent"].lower() == opponent_id.lower():
+            matchup_opponent_id = matchup.get("opponent_id") or matchup["opponent"]
+            if matchup_opponent_id.lower() == opponent_id.lower():
                 return {
                     **snapshot_metadata(snapshot),
                     "champion": snapshot["champion"],
                     "champion_id": snapshot["champion_id"],
                     "opponent": matchup["opponent"],
-                    "opponent_label": self.champion_display_name(matchup["opponent"]) or matchup["opponent"],
+                    "opponent_id": matchup_opponent_id,
+                    "opponent_label": matchup["opponent"],
                     "role": snapshot["role"],
                     "role_label": role_label(snapshot["role"]),
                     "matchup": matchup,
@@ -415,7 +469,7 @@ class SQLiteStore:
         for matchup in snapshot.matchups:
             relation = "counters" if matchup.win_rate < 0.5 else "beats"
             weight = abs(matchup.win_rate - 0.5)
-            edges.append(("champion", snapshot.champion, relation, "champion", matchup.opponent, snapshot.patch, snapshot.role, weight))
+            edges.append(("champion", snapshot.champion, relation, "champion", matchup.opponent_id or matchup.opponent, snapshot.patch, snapshot.role, weight))
         conn.executemany(
             """
             INSERT INTO graph_edges (source_type, source_id, relation, target_type, target_id, patch, role, weight)
@@ -426,9 +480,9 @@ class SQLiteStore:
             edges,
         )
 
-    @staticmethod
-    def _snapshot_row_to_dict(row: sqlite3.Row) -> dict[str, Any]:
+    def _snapshot_row_to_dict(self, row: sqlite3.Row) -> dict[str, Any]:
         keys = row.keys()
+        matchups = json.loads(row["matchups_json"])
         return {
             "patch": row["patch"],
             "champion_id": row["champion_id"] if "champion_id" in keys and row["champion_id"] else row["champion"],
@@ -443,7 +497,7 @@ class SQLiteStore:
             "builds": json.loads(row["builds_json"]),
             "runes": json.loads(row["runes_json"]),
             "skills": json.loads(row["skills_json"]) if row["skills_json"] else None,
-            "matchups": json.loads(row["matchups_json"]),
+            "matchups": self._localized_matchup_dicts(matchups),
         }
 
     def _ensure_schema(self, conn: sqlite3.Connection) -> None:
@@ -453,6 +507,7 @@ class SQLiteStore:
         conn.execute("UPDATE champion_snapshots SET champion_id = champion WHERE champion_id IS NULL OR champion_id = ''")
         self._purge_non_chinese_entity_aliases(conn)
         self._backfill_snapshot_display_names(conn)
+        self._backfill_snapshot_matchups(conn)
 
     def _purge_non_chinese_entity_aliases(self, conn: sqlite3.Connection) -> None:
         rows = conn.execute("SELECT rowid, alias, locale FROM entity_aliases WHERE entity_type = 'champion'").fetchall()
@@ -461,29 +516,93 @@ class SQLiteStore:
                 conn.execute("DELETE FROM entity_aliases WHERE rowid = ?", (row["rowid"],))
 
     def _backfill_snapshot_display_names(self, conn: sqlite3.Connection) -> None:
-        overlay = dict(DEFAULT_CHAMPION_ALIAS_OVERLAY)
-        for row in conn.execute("SELECT id, name, title FROM champions").fetchall():
-            overlay[row["id"]] = row["id"]
-            overlay[row["name"]] = row["id"]
-            overlay[row["title"]] = row["id"]
-        for row in conn.execute(
-            """
-            SELECT alias, canonical_id
-            FROM entity_aliases
-            WHERE entity_type = 'champion'
-            """
-        ).fetchall():
-            overlay[row["alias"]] = row["canonical_id"]
-        resolver = ChampionAliasResolver.from_overlay(overlay)
-        rows = conn.execute("SELECT rowid, champion_id, champion FROM champion_snapshots").fetchall()
+        rows = conn.execute("SELECT rowid, * FROM champion_snapshots").fetchall()
         for row in rows:
-            champion_id = resolver.resolve(row["champion_id"]) or resolver.resolve(row["champion"]) or row["champion_id"] or row["champion"]
-            champion_display = resolver.display_name(champion_id) or row["champion"]
+            champion_id = self.canonical_champion_id(row["champion_id"] or row["champion"])
+            champion_display = self.champion_display_name(champion_id) or row["champion"]
             if champion_id != row["champion_id"] or champion_display != row["champion"]:
+                conflict = conn.execute(
+                    """
+                    SELECT rowid, *
+                    FROM champion_snapshots
+                    WHERE patch = ?
+                      AND champion = ?
+                      AND role = ?
+                      AND region = ?
+                      AND tier = ?
+                      AND rowid != ?
+                    LIMIT 1
+                    """,
+                    (row["patch"], champion_display, row["role"], row["region"], row["tier"], row["rowid"]),
+                ).fetchone()
+                if conflict:
+                    self._merge_snapshot_rows(conn, source=row, target=conflict, champion_id=champion_id, champion_display=champion_display)
+                else:
+                    conn.execute(
+                        "UPDATE champion_snapshots SET champion_id = ?, champion = ? WHERE rowid = ?",
+                        (champion_id, champion_display, row["rowid"]),
+                    )
+
+    def _merge_snapshot_rows(
+        self,
+        conn: sqlite3.Connection,
+        source: sqlite3.Row,
+        target: sqlite3.Row,
+        champion_id: str,
+        champion_display: str,
+    ) -> None:
+        if source["fetched_at"] >= target["fetched_at"]:
+            conn.execute(
+                """
+                UPDATE champion_snapshots
+                SET champion_id = ?,
+                    champion = ?,
+                    source = ?,
+                    fetched_at = ?,
+                    stats_json = ?,
+                    builds_json = ?,
+                    runes_json = ?,
+                    skills_json = ?,
+                    matchups_json = ?
+                WHERE rowid = ?
+                """,
+                (
+                    champion_id,
+                    champion_display,
+                    source["source"],
+                    source["fetched_at"],
+                    source["stats_json"],
+                    source["builds_json"],
+                    source["runes_json"],
+                    source["skills_json"],
+                    source["matchups_json"],
+                    target["rowid"],
+                ),
+            )
+        conn.execute("DELETE FROM champion_snapshots WHERE rowid = ?", (source["rowid"],))
+
+    def _backfill_snapshot_matchups(self, conn: sqlite3.Connection) -> None:
+        rows = conn.execute("SELECT rowid, matchups_json FROM champion_snapshots").fetchall()
+        for row in rows:
+            raw_matchups = json.loads(row["matchups_json"])
+            localized_matchups = self._localized_matchup_dicts(raw_matchups)
+            if localized_matchups != raw_matchups:
                 conn.execute(
-                    "UPDATE champion_snapshots SET champion_id = ?, champion = ? WHERE rowid = ?",
-                    (champion_id, champion_display, row["rowid"]),
+                    "UPDATE champion_snapshots SET matchups_json = ? WHERE rowid = ?",
+                    (json.dumps(localized_matchups), row["rowid"]),
                 )
+
+    def _localized_matchup_dicts(self, matchups: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        localized: list[dict[str, Any]] = []
+        for raw in matchups:
+            matchup = Matchup(
+                opponent=str(raw["opponent"]),
+                opponent_id=raw.get("opponent_id"),
+                win_rate=float(raw["win_rate"]),
+                games=int(raw["games"]),
+            )
+            localized.append(self._localize_matchup(matchup).to_dict())
+        return localized
 
 
 def snapshot_metadata(snapshot: dict[str, Any]) -> dict[str, str]:
@@ -500,3 +619,7 @@ def snapshot_metadata(snapshot: dict[str, Any]) -> dict[str, str]:
 
 def _contains_cjk(value: str) -> bool:
     return any("\u4e00" <= char <= "\u9fff" for char in value)
+
+
+def _normalize_entity_key(value: str) -> str:
+    return re.sub(r"[\s_\-'.]+", "", value.casefold())
