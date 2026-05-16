@@ -178,6 +178,17 @@ class StreamingToolAfterOpenLineTools(FakeTools):
         yield {"type": "answer_end"}
 
 
+class StreamingDenseAnswerTools(FakeTools):
+    def stream_lol_meta(self, question: str):
+        self.calls.append(("stream_lol_meta", (question,), {}))
+        yield {"type": "prefetch", "mode": "hybrid", "summary": "已完成预检索。"}
+        yield {"type": "tool_call", "round": 1, "name": "find_matchups", "args": {"champion": "Zed", "opponent": "Diana"}}
+        yield {"type": "tool_result", "round": 1, "name": "find_matchups", "output": {"matchups": []}}
+        yield {"type": "answer_start"}
+        yield {"type": "answer_delta", "content": "结论：劫打皎月需要谨慎换血。依据：本地没有直接对线样本，参考双方中单快照。建议：先看皎月位移和护盾，再用影子消耗。"}
+        yield {"type": "answer_end"}
+
+
 def test_parse_line_recognizes_chat_and_commands():
     assert parse_line("Ahri mid 胜率怎么样") == ParsedInput("chat", ["Ahri mid 胜率怎么样"])
     assert parse_line("/stats Ahri mid") == ParsedInput("stats", ["Ahri", "mid"])
@@ -272,7 +283,7 @@ def test_chat_input_streams_react_rounds_and_filters_process_messages():
     assert "TOOL  search_champion_entities" in rendered
     assert "ARGS  query=皎月" in rendered
     assert "OUT   黛安娜(Diana)" in rendered
-    assert "══ FINAL ANSWER ══" in rendered
+    assert "══ FINAL ANSWER ══" not in rendered
     assert "结论：劫打皎月需要谨慎处理。" in rendered
     assert "好的，数据齐全了" not in rendered
 
@@ -286,9 +297,22 @@ def test_streaming_output_starts_react_round_on_new_line_without_tui_process_fil
     assert "══ QUERY ══" not in rendered
     assert "\n══ REACT ROUND 1 ══\n" in rendered
     assert "结论：══ REACT ROUND 1 ══" not in rendered
-    assert "\n══ FINAL ANSWER ══\n" in rendered
+    assert "══ FINAL ANSWER ══" not in rendered
     assert "结论：\n══ REACT ROUND 1 ══" in rendered
     assert "劫打皎月要注意换血节奏。\n" in rendered
+
+
+def test_streaming_output_omits_final_answer_heading_and_formats_dense_text():
+    output = io.StringIO()
+
+    handle_line("劫怎么打皎月？", StreamingDenseAnswerTools(), output)
+
+    rendered = output.getvalue()
+    assert "══ FINAL ANSWER ══" not in rendered
+    assert "══ REACT ROUND 1 ══" in rendered
+    assert "结论：劫打皎月需要谨慎换血。\n" in rendered
+    assert "依据：本地没有直接对线样本，参考双方中单快照。\n" in rendered
+    assert "建议：先看皎月位移和护盾，再用影子消耗。\n" in rendered
 
 
 def test_handle_tool_commands_dispatch_to_lol_tools():

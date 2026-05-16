@@ -322,7 +322,6 @@ def _print_stream(events, question: str, output: TextIO) -> None:
         if event_type == "answer_start":
             if line_open:
                 output.write("\n")
-            output.write("══ FINAL ANSWER ══\n")
             answer_started = True
             line_open = False
             output.flush()
@@ -333,7 +332,6 @@ def _print_stream(events, question: str, output: TextIO) -> None:
                 if not answer_started:
                     if line_open:
                         output.write("\n")
-                    output.write("══ FINAL ANSWER ══\n")
                     answer_started = True
                 output.write(content)
                 line_open = not content.endswith("\n")
@@ -353,7 +351,17 @@ def _summarize_stream_output(output_payload: Any) -> str:
 
 
 def _format_stream_answer_delta(text: str) -> str:
-    return _format_markdown_for_terminal(text)
+    return _layout_stream_text(_format_markdown_for_terminal(text))
+
+
+def _layout_stream_text(text: str) -> str:
+    if "\n" in text:
+        return text
+    laid_out = re.sub(r"(?<!^)(结论[：:]|依据[：:]|建议[：:]|注意[：:]|出装[：:]|符文[：:]|对线[：:])", r"\n\1", text)
+    laid_out = re.sub(r"(?<=[。！？])(?=(结论[：:]|依据[：:]|建议[：:]|注意[：:]|出装[：:]|符文[：:]|对线[：:]))", "\n", laid_out)
+    if laid_out != text:
+        return laid_out if laid_out.endswith("\n") else f"{laid_out}\n"
+    return text
 
 
 def _print_metadata(result: dict[str, Any], output: TextIO) -> None:
