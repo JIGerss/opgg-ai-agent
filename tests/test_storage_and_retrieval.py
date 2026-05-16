@@ -199,6 +199,58 @@ def test_structured_matchup_question_without_role_builds_comprehensive_context(t
     assert result["opponent_snapshot"]["stats"]["win_rate"] == 0.506
 
 
+def test_matchup_question_without_direct_matchup_still_returns_both_sides_and_chunks(tmp_path):
+    store = SQLiteStore(tmp_path / "lol.db")
+    index = LocalVectorIndex(tmp_path / "vectors.json")
+    store.initialize()
+    store.upsert_entity_aliases(
+        [
+            EntityAlias(entity_type="champion", alias="劫", canonical_id="Zed", locale="zh_CN", source="datadragon"),
+            EntityAlias(entity_type="champion", alias="皎月", canonical_id="Diana", locale="zh_CN", source="datadragon"),
+        ]
+    )
+    zed = ChampionSnapshot(
+        patch="16.10",
+        region="global",
+        tier="emerald_plus",
+        champion="Zed",
+        role="mid",
+        fetched_at=datetime(2026, 5, 14, 7, 0, tzinfo=UTC),
+        stats=ChampionStats(win_rate=0.503, pick_rate=0.071, ban_rate=0.182, games=47000),
+        builds=[Build(items=["幽梦之灵", "亵渎九头蛇"], win_rate=0.529, pick_rate=0.27)],
+    )
+    diana = ChampionSnapshot(
+        patch="16.10",
+        region="global",
+        tier="emerald_plus",
+        champion="Diana",
+        role="mid",
+        fetched_at=datetime(2026, 5, 14, 7, 0, tzinfo=UTC),
+        stats=ChampionStats(win_rate=0.509, pick_rate=0.052, ban_rate=0.029, games=28000),
+        builds=[Build(items=["纳什之牙", "影焰"], win_rate=0.517, pick_rate=0.22)],
+    )
+    store.upsert_snapshot(zed)
+    store.upsert_snapshot(diana)
+    store.upsert_chunks(index.upsert_chunks_from_snapshot(store.canonicalize_snapshot(zed), champion_label="劫"))
+    store.upsert_chunks(index.upsert_chunks_from_snapshot(store.canonicalize_snapshot(diana), champion_label="皎月"))
+
+    retriever = HybridRetriever(store, index)
+    structured = retriever.answer_structured("劫怎么打皎月？")
+    chunks = retriever.search("劫怎么打皎月？", limit=5)
+
+    assert structured is not None
+    assert structured["type"] == "matchup_analysis"
+    assert structured["missing_direct_matchup"] is True
+    assert structured["champion"] == "劫"
+    assert structured["opponent"] == "皎月"
+    assert structured["role"] == "mid"
+    assert structured["matchups"] == []
+    assert structured["champion_snapshot"]["builds"][0]["items"] == ["幽梦之灵", "亵渎九头蛇"]
+    assert structured["opponent_snapshot"]["stats"]["win_rate"] == 0.509
+    assert {chunk["metadata"]["champion_id"] for chunk in chunks} == {"Zed", "Diana"}
+    assert {chunk["metadata"]["section"] for chunk in chunks} >= {"stats", "build"}
+
+
 def test_chinese_build_search_scores_chinese_chunks(tmp_path):
     store = SQLiteStore(tmp_path / "lol.db")
     index = LocalVectorIndex(tmp_path / "vectors.json")

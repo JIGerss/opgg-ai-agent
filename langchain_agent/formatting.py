@@ -16,9 +16,10 @@ def summarize_structured(data: dict[str, Any]) -> str:
         champion_snapshot = data.get("champion_snapshot") or {}
         if champion_snapshot.get("builds"):
             build_text = f"推荐出装可先参考：{', '.join(champion_snapshot['builds'][0]['items'])}。"
+        missing_text = "当前本地数据缺少这组英雄的直接对线样本，以下建议主要来自双方同位置快照。" if data.get("missing_direct_matchup") else ""
         return (
             f"对线建议：{data['champion']} {role} 打 {data['opponent']} 的本地直接数据为{rate_text}{games_text}。"
-            f"{build_text}"
+            f"{missing_text}{build_text}"
             f"数据版本 {data.get('patch')}，来源 {data.get('source')}，更新时间 {data.get('freshness')}。"
         )
     if "matchup" in data:

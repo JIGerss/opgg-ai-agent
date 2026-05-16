@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from ingestion.models import normalize_role
+from ingestion.models import normalize_role, role_label
 from storage.sqlite_store import SQLiteStore, snapshot_metadata
 from storage.vector_index import LocalVectorIndex
 
@@ -51,6 +51,9 @@ class HybridRetriever:
                     "champion_snapshot": champion_snapshot,
                     "opponent_snapshot": opponent_snapshot,
                 }
+            matchup_context = self._missing_matchup_context(parsed.champion, parsed.opponent, role=parsed.role, patch=parsed.patch)
+            if matchup_context:
+                return matchup_context
         if parsed.champion and parsed.opponent and parsed.role:
             matchup = self.store.get_matchup(parsed.champion, parsed.opponent, parsed.role, patch=parsed.patch)
             if matchup:
@@ -108,6 +111,8 @@ class HybridRetriever:
         opponent_id = self.store.canonical_champion_id(parsed.opponent)
         matchups = self.store.find_matchups(parsed.champion, parsed.opponent, role=parsed.role, patch=parsed.patch)
         roles = [parsed.role] if parsed.role else [matchup["role"] for matchup in matchups]
+        if not roles:
+            roles = self._candidate_roles(parsed.champion, parsed.opponent, parsed.role, parsed.patch)
         roles = list(dict.fromkeys(role for role in roles if role))
 
         direct_filter = {"champion_id": champion_id, "opponent_id": opponent_id, "section": "matchup"}
@@ -145,6 +150,67 @@ class HybridRetriever:
                 )
             )
         return _dedupe_results(results)[:limit]
+
+    def _missing_matchup_context(
+        self,
+        champion: str,
+        opponent: str,
+        role: str | None = None,
+        patch: str | None = None,
+    ) -> dict[str, Any] | None:
+        champion_snapshot = self.store.latest_snapshot(champion=champion, role=role, patch=patch)
+        inferred_role = role or (champion_snapshot["role"] if champion_snapshot else None)
+        opponent_snapshot = self.store.latest_snapshot(champion=opponent, role=inferred_role, patch=patch)
+        if opponent_snapshot is None:
+            opponent_snapshot = self.store.latest_snapshot(champion=opponent, role=role, patch=patch)
+        if champion_snapshot is None and opponent_snapshot is None:
+            return None
+
+        primary = champion_snapshot or opponent_snapshot
+        assert primary is not None
+        role_value = inferred_role or primary["role"]
+        champion_id = self.store.canonical_champion_id(champion)
+        opponent_id = self.store.canonical_champion_id(opponent)
+        champion_display = (
+            champion_snapshot["champion"]
+            if champion_snapshot
+            else self.store.champion_display_name(champion_id) or champion_id
+        )
+        opponent_display = (
+            opponent_snapshot["champion"]
+            if opponent_snapshot
+            else self.store.champion_display_name(opponent_id) or opponent_id
+        )
+        return {
+            "type": "matchup_analysis",
+            **snapshot_metadata(primary),
+            "champion": champion_display,
+            "champion_id": champion_id,
+            "opponent": opponent_display,
+            "opponent_id": opponent_id,
+            "opponent_label": opponent_display,
+            "role": role_value,
+            "role_label": role_label(role_value) or role_value,
+            "matchups": [],
+            "missing_direct_matchup": True,
+            "champion_snapshot": champion_snapshot,
+            "opponent_snapshot": opponent_snapshot,
+        }
+
+    def _candidate_roles(self, champion: str, opponent: str, role: str | None, patch: str | None) -> list[str]:
+        if role:
+            return [normalize_role(role) or role]
+        roles: list[str] = []
+        champion_snapshot = self.store.latest_snapshot(champion=champion, patch=patch)
+        opponent_snapshot = None
+        if champion_snapshot:
+            roles.append(champion_snapshot["role"])
+            opponent_snapshot = self.store.latest_snapshot(champion=opponent, role=champion_snapshot["role"], patch=patch)
+        if opponent_snapshot is None:
+            opponent_snapshot = self.store.latest_snapshot(champion=opponent, patch=patch)
+        if opponent_snapshot:
+            roles.append(opponent_snapshot["role"])
+        return roles
 
     def _ranked_search(self, query: str, filters: dict[str, str], limit: int) -> list[dict[str, Any]]:
         bm25_results = self.bm25.search(query, filters=filters, limit=limit)
