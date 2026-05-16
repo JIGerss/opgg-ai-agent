@@ -8,6 +8,7 @@ from ingestion.chunker import build_chunks_for_snapshot
 from ingestion.models import Build, ChampionSnapshot, ChampionStats, Matchup, RuneSet, SkillOrder
 from ingestion.pipeline import RefreshPipeline
 from langchain_agent.models import build_langchain_chat_model, build_langchain_embeddings
+from langchain_agent.tools import create_lol_langchain_tools
 from langchain_agent.workflow import LangChainLolWorkflow
 from retrieval.hybrid import HybridRetriever
 from storage.sqlite_store import SQLiteStore, snapshot_metadata
@@ -31,7 +32,16 @@ class LolTools:
         )
         self.store.initialize()
         self.retriever = HybridRetriever(self.store, self.vector_index)
-        self.answerer = LangChainLolWorkflow(self.retriever, model=build_langchain_chat_model(self.settings))
+        self.langchain_tools = create_lol_langchain_tools(
+            store=self.store,
+            retriever=self.retriever,
+            rebuild_vector_index=self.rebuild_vector_index,
+        )
+        self.answerer = LangChainLolWorkflow(
+            self.retriever,
+            model=build_langchain_chat_model(self.settings),
+            tools=self.langchain_tools,
+        )
 
     def refresh_data(self, source: str = "all", mode: str | None = None, limit: int | None = None) -> dict[str, Any]:
         pipeline = RefreshPipeline(self.settings, self.store, self.vector_index)

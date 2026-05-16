@@ -255,6 +255,11 @@ def _print_chat_result(result: dict[str, Any], output: TextIO) -> None:
         if isinstance(data, dict):
             _print_structured_data(data, output)
 
+    tool_calls = (result.get("tools") or {}).get("calls") or []
+    if tool_calls:
+        _print_section("TOOL CALLS", output)
+        _print_tool_calls(tool_calls, output)
+
     _print_section("METADATA", output)
     _print_metadata(result, output)
 
@@ -363,6 +368,36 @@ def _print_chunks(chunks: list[dict[str, Any]], output: TextIO) -> None:
         }
         if visible_metadata:
             output.write(f"    metadata: {_format_key_values(visible_metadata)}\n")
+
+
+def _print_tool_calls(calls: list[dict[str, Any]], output: TextIO) -> None:
+    for index, call in enumerate(calls, start=1):
+        output.write(f"[{index}] {call.get('name', 'unknown')}\n")
+        args = call.get("args") or {}
+        if args:
+            output.write(f"    args: {_format_key_values(args)}\n")
+        output_payload = call.get("output")
+        if isinstance(output_payload, dict):
+            summary = _summarize_tool_output(output_payload)
+            output.write(f"    output: {summary}\n")
+        elif output_payload is not None:
+            output.write(f"    output: {output_payload}\n")
+
+
+def _summarize_tool_output(payload: dict[str, Any]) -> str:
+    if payload.get("error"):
+        return f"{payload.get('error')}: {payload.get('message', '')}"
+    if isinstance(payload.get("candidates"), list):
+        candidates = payload["candidates"][:5]
+        return "; ".join(
+            f"{candidate.get('display_name', candidate.get('matched_alias', ''))}({candidate.get('champion_id', '')})"
+            for candidate in candidates
+        )
+    if isinstance(payload.get("matchups"), list):
+        return f"matchups={len(payload['matchups'])}"
+    if isinstance(payload.get("chunks"), list):
+        return f"chunks={len(payload['chunks'])}"
+    return _format_key_values({key: value for key, value in payload.items() if isinstance(value, str | int | float | bool)})
 
 
 def _format_key_values(values: dict[str, Any] | Any) -> str:

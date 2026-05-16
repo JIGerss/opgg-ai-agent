@@ -3,6 +3,9 @@ from __future__ import annotations
 from datetime import UTC, datetime
 
 from langchain_core.messages import AIMessage
+from langchain_core.language_models.chat_models import BaseChatModel
+from langchain_core.outputs import ChatGeneration, ChatResult
+from pydantic import PrivateAttr
 
 from config import Settings
 from ingestion.models import Build, ChampionSnapshot, ChampionStats
@@ -22,6 +25,31 @@ class FakeChatModel:
     def invoke(self, messages):
         self.messages.append(messages)
         return AIMessage(content="LangChain generated answer with patch/source/freshness.")
+
+
+class ToolCallingChatModel(BaseChatModel):
+    _responses: list[AIMessage] = PrivateAttr()
+    _index: int = PrivateAttr(default=0)
+    _messages: list = PrivateAttr(default_factory=list)
+    _bound_tool_names: list[str] = PrivateAttr(default_factory=list)
+
+    def __init__(self, responses: list[AIMessage]) -> None:
+        super().__init__()
+        self._responses = responses
+
+    def bind_tools(self, tools, **kwargs):
+        self._bound_tool_names = [tool.name for tool in tools]
+        return self
+
+    @property
+    def _llm_type(self) -> str:
+        return "tool-calling-test"
+
+    def _generate(self, messages, stop=None, run_manager=None, **kwargs):
+        self._messages.append(messages)
+        response = self._responses[self._index]
+        self._index += 1
+        return ChatResult(generations=[ChatGeneration(message=response)])
 
 
 def _store_and_retriever(tmp_path):
@@ -73,6 +101,8 @@ def test_create_lol_langchain_tools_exposes_agent_tool_contract(tmp_path):
         "get_champion_stats",
         "get_build_recommendation",
         "get_matchup",
+        "find_matchups",
+        "search_champion_entities",
         "search_lol_knowledge",
         "rebuild_vector_index",
     ]
@@ -81,6 +111,16 @@ def test_create_lol_langchain_tools_exposes_agent_tool_contract(tmp_path):
     assert stats["champion_id"] == "Ahri"
     assert stats["role_label"] == "中单"
     assert stats["source"] == "opgg"
+
+
+def test_langchain_tools_resolve_entity_candidates_by_partial_chinese_alias(tmp_path):
+    store, retriever = _store_and_retriever(tmp_path)
+    tools = {tool.name: tool for tool in create_lol_langchain_tools(store=store, retriever=retriever)}
+
+    result = tools["search_champion_entities"].invoke({"query": "皎月"})
+
+    assert result["query"] == "皎月"
+    assert any(candidate["champion_id"] == "Diana" for candidate in result["candidates"])
 
 
 def test_langchain_workflow_uses_model_and_preserves_answer_schema(tmp_path):
@@ -104,6 +144,36 @@ def test_langchain_workflow_uses_model_and_preserves_answer_schema(tmp_path):
     assert answer["llm"]["input"]["local_data"]["champion_id"] == "Ahri"
     assert "胜率" in answer["llm"]["input"]["fallback_answer"]
     assert answer["llm"]["output"]["answer"] == answer["answer"]
+
+
+def test_langchain_workflow_uses_react_tools_when_tools_are_available(tmp_path):
+    store, retriever = _store_and_retriever(tmp_path)
+    tools = create_lol_langchain_tools(store=store, retriever=retriever)
+    model = ToolCallingChatModel(
+        [
+            AIMessage(
+                content="",
+                tool_calls=[
+                    {
+                        "name": "search_champion_entities",
+                        "args": {"query": "皎月"},
+                        "id": "call_1",
+                    }
+                ],
+            ),
+            AIMessage(content="我会结合工具检索到的候选英雄继续分析。"),
+        ]
+    )
+
+    answer = LangChainLolWorkflow(retriever=retriever, model=model, tools=tools).ask("劫怎么打皎月？")
+
+    assert "search_champion_entities" in model._bound_tool_names
+    assert answer["answer"] == "我会结合工具检索到的候选英雄继续分析。"
+    assert answer["generation"] == {"used": True, "provider": "langchain-react"}
+    assert answer["tools"]["calls"][0]["name"] == "search_champion_entities"
+    assert answer["tools"]["calls"][0]["args"] == {"query": "皎月"}
+    assert any(candidate["champion_id"] == "Diana" for candidate in answer["tools"]["calls"][0]["output"]["candidates"])
+    assert answer["rag"]["mode"].endswith("_react")
 
 
 def test_langchain_workflow_falls_back_without_model(tmp_path):

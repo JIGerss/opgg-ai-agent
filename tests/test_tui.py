@@ -130,6 +130,15 @@ class StructuredHybridTools(FakeTools):
                 ],
             },
             "rag": {"mode": "structured_hybrid", "context": {}},
+            "tools": {
+                "calls": [
+                    {
+                        "name": "search_champion_entities",
+                        "args": {"query": "皎月"},
+                        "output": {"candidates": [{"champion_id": "Diana", "display_name": "黛安娜"}]},
+                    }
+                ]
+            },
             "llm": {"input": None, "output": {"answer": "unused"}},
         }
 
@@ -203,9 +212,13 @@ def test_chat_output_shows_structured_and_retrieval_sections_for_structured_hybr
     assert "opponent: 安妮 (Annie)" in rendered
     assert "matchup #1: win_rate=48.7%, games=2400" in rendered
     assert "=== RETRIEVAL EVIDENCE ===" in rendered
+    assert "=== TOOL CALLS ===" in rendered
+    assert "search_champion_entities" in rendered
+    assert "query=皎月" in rendered
     assert "16.10:Syndra:mid:matchup:Annie | retrieval=bm25" in rendered
     assert rendered.index("=== STRUCTURED DATA ===") < rendered.index("=== RETRIEVAL EVIDENCE ===")
-    assert rendered.index("=== RETRIEVAL EVIDENCE ===") < rendered.index("=== METADATA ===")
+    assert rendered.index("=== RETRIEVAL EVIDENCE ===") < rendered.index("=== TOOL CALLS ===")
+    assert rendered.index("=== TOOL CALLS ===") < rendered.index("=== METADATA ===")
 
 
 def test_handle_tool_commands_dispatch_to_lol_tools():
