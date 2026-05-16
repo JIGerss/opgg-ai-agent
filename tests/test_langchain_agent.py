@@ -10,7 +10,7 @@ from pydantic import PrivateAttr
 from config import Settings
 from ingestion.models import Build, ChampionSnapshot, ChampionStats
 from langchain_agent.mcp import build_local_mcp_server_config
-from langchain_agent.models import build_langchain_embeddings, normalize_openai_base_url
+from langchain_agent.models import build_langchain_chat_model, build_langchain_embeddings, normalize_openai_base_url
 from langchain_agent.tools import create_lol_langchain_tools
 from langchain_agent.workflow import LangChainLolWorkflow
 from retrieval.hybrid import HybridRetriever
@@ -91,6 +91,19 @@ def test_build_langchain_embeddings_uses_dedicated_bge_m3_config():
     assert embeddings is not None
     assert embeddings.model == "bge-m3"
     assert str(embeddings.client._client.base_url) == "http://127.0.0.1:8000/v1/"
+
+
+def test_build_langchain_chat_model_disables_deepseek_v4_thinking_for_tool_calls():
+    settings = Settings(
+        openai_api_key="chat-key",
+        openai_base_url="https://api.deepseek.com/chat/completions",
+        openai_model="deepseek-v4-flash",
+    )
+
+    model = build_langchain_chat_model(settings)
+
+    assert model.extra_body == {"thinking": {"type": "disabled"}}
+    assert str(model.client._client.base_url).rstrip("/") == "https://api.deepseek.com"
 
 
 def test_create_lol_langchain_tools_exposes_agent_tool_contract(tmp_path):

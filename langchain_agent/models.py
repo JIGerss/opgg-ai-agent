@@ -17,12 +17,18 @@ def build_langchain_chat_model(settings: Settings):
 
     from langchain_openai import ChatOpenAI
 
+    kwargs = {}
+    extra_body = _chat_extra_body(settings.openai_base_url, settings.openai_model)
+    if extra_body:
+        kwargs["extra_body"] = extra_body
+
     return ChatOpenAI(
         api_key=settings.openai_api_key,
         base_url=normalize_openai_base_url(settings.openai_base_url),
         model=settings.openai_model,
         temperature=0.2,
         timeout=30,
+        **kwargs,
     )
 
 
@@ -38,3 +44,11 @@ def build_langchain_embeddings(settings: Settings):
         model=settings.openai_embedding_model,
         timeout=30,
     )
+
+
+def _chat_extra_body(base_url: str | None, model: str | None) -> dict | None:
+    normalized_url = normalize_openai_base_url(base_url).lower()
+    normalized_model = (model or "").lower()
+    if "deepseek.com" in normalized_url and normalized_model.startswith("deepseek-v4"):
+        return {"thinking": {"type": "disabled"}}
+    return None
