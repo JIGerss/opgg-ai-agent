@@ -287,13 +287,15 @@ def _print_section(title: str, output: TextIO) -> None:
 
 
 def _print_stream(events, question: str, output: TextIO) -> None:
-    output.write("══ QUERY ══\n")
-    output.write(f"{question}\n")
     current_round = None
     answer_started = False
+    line_open = False
     for event in events:
         event_type = event.get("type")
         if event_type == "prefetch":
+            if line_open:
+                output.write("\n")
+                line_open = False
             output.write("══ PREFETCH ══\n")
             output.write(f"mode: {event.get('mode', 'unknown')}\n")
             summary = event.get("summary")
@@ -301,6 +303,9 @@ def _print_stream(events, question: str, output: TextIO) -> None:
                 output.write(f"{_format_markdown_for_terminal(str(summary))}\n")
             continue
         if event_type in {"tool_call", "tool_result"}:
+            if line_open:
+                output.write("\n")
+                line_open = False
             round_number = event.get("round") or 0
             if round_number != current_round:
                 current_round = round_number
@@ -315,21 +320,29 @@ def _print_stream(events, question: str, output: TextIO) -> None:
             output.flush()
             continue
         if event_type == "answer_start":
+            if line_open:
+                output.write("\n")
             output.write("══ FINAL ANSWER ══\n")
             answer_started = True
+            line_open = False
             output.flush()
             continue
         if event_type == "answer_delta":
-            content = _format_markdown_for_terminal(str(event.get("content", "")))
+            content = _format_stream_answer_delta(str(event.get("content", "")))
             if content:
                 if not answer_started:
+                    if line_open:
+                        output.write("\n")
                     output.write("══ FINAL ANSWER ══\n")
                     answer_started = True
                 output.write(content)
+                line_open = not content.endswith("\n")
                 output.flush()
             continue
         if event_type == "answer_end":
-            output.write("\n")
+            if line_open:
+                output.write("\n")
+                line_open = False
             output.flush()
 
 
@@ -337,6 +350,31 @@ def _summarize_stream_output(output_payload: Any) -> str:
     if isinstance(output_payload, dict):
         return _summarize_tool_output(output_payload)
     return "" if output_payload is None else str(output_payload)
+
+
+def _format_stream_answer_delta(text: str) -> str:
+    text = _format_markdown_for_terminal(text)
+    stripped = text.strip()
+    if not stripped:
+        return ""
+    for marker in ("结论：", "结论:"):
+        if marker in stripped and not stripped.startswith(marker):
+            return stripped[stripped.index(marker) :]
+    process_patterns = (
+        "好的，数据齐全了",
+        "数据齐全了",
+        "我先确认",
+        "我现在来",
+        "接下来我",
+        "获取更详细",
+        "知识检索",
+    )
+    if any(pattern in stripped for pattern in process_patterns) and len(stripped) <= 80:
+        return ""
+    for prefix in ("好的，", "好的。", "根据检索结果，", "根据查询结果，"):
+        if stripped.startswith(prefix):
+            return stripped[len(prefix) :].lstrip()
+    return text
 
 
 def _print_metadata(result: dict[str, Any], output: TextIO) -> None:
