@@ -88,12 +88,26 @@ class LangChainLolWorkflow:
         return {"structured_found": False, "rag_mode": "none"}
 
     def _route_after_structured_lookup(self, state: WorkflowState) -> bool:
+        context = state.get("context") or {}
+        if context.get("type") == "matchup_analysis":
+            return False
         return bool(state.get("structured_found"))
 
     def _hybrid_retrieve(self, state: WorkflowState) -> WorkflowState:
         question = state["question"]
         chunks = self.retriever.search(question)
         metadata = metadata_from_chunks(chunks) or self.retriever.latest_metadata() or {}
+        structured = state.get("context") if state.get("structured_found") else None
+        if structured:
+            return {
+                "context": {"structured": structured, "chunks": chunks},
+                "structured_found": True,
+                "fallback_answer": f"{summarize_structured(structured)} {summarize_chunks(question, chunks)}",
+                "patch": structured.get("patch") or metadata.get("patch"),
+                "source": structured.get("source") or metadata.get("source"),
+                "freshness": structured.get("freshness") or metadata.get("freshness"),
+                "rag_mode": "structured_hybrid",
+            }
         return {
             "context": {"chunks": chunks},
             "structured_found": False,
@@ -113,6 +127,8 @@ class LangChainLolWorkflow:
             "你只根据提供的本地数据回答英雄联盟版本与英雄强度问题，默认使用中文回答。"
             "当 patch/source/freshness 可用时必须说明版本、数据来源和更新时间。"
             "分段口径必须准确翻译：emerald_plus 表示翡翠及以上，global 表示全球。"
+            "遇到对线、打法、怎么打这类综合问题时，先给结论，再结合胜率、样本、出装、符文、技能和检索证据给建议。"
+            "不要只罗列事实；需要把本地数据组织成可执行的中文建议。"
             "如果数据缺失，直接说明缺少什么，不要猜测。"
         )
         llm_input = {

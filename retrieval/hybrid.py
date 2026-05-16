@@ -23,6 +23,34 @@ class HybridRetriever:
             if not champions:
                 return None
             return {"type": "top_champions", "champions": champions, **snapshot_metadata(champions[0])}
+        if parsed.champion and parsed.opponent:
+            matchups = self.store.find_matchups(parsed.champion, parsed.opponent, role=parsed.role, patch=parsed.patch)
+            if matchups:
+                primary = matchups[0]
+                champion_snapshot = self.store.latest_snapshot(
+                    champion=parsed.champion,
+                    role=primary["role"],
+                    patch=primary["patch"],
+                )
+                opponent_snapshot = self.store.latest_snapshot(
+                    champion=parsed.opponent,
+                    role=primary["role"],
+                    patch=primary["patch"],
+                )
+                return {
+                    "type": "matchup_analysis",
+                    **snapshot_metadata(primary),
+                    "champion": primary["champion"],
+                    "champion_id": primary["champion_id"],
+                    "opponent": primary["opponent"],
+                    "opponent_id": primary["opponent_id"],
+                    "opponent_label": primary["opponent_label"],
+                    "role": primary["role"],
+                    "role_label": primary["role_label"],
+                    "matchups": matchups,
+                    "champion_snapshot": champion_snapshot,
+                    "opponent_snapshot": opponent_snapshot,
+                }
         if parsed.champion and parsed.opponent and parsed.role:
             matchup = self.store.get_matchup(parsed.champion, parsed.opponent, parsed.role, patch=parsed.patch)
             if matchup:
@@ -43,6 +71,8 @@ class HybridRetriever:
 
     def search(self, query: str, filters: dict[str, str] | None = None, limit: int = 5) -> list[dict[str, Any]]:
         parsed = parse_question(query, resolver=self.store.champion_alias_resolver())
+        if parsed.champion and parsed.opponent and not filters:
+            return self._search_matchup_context(query, limit)
         metadata_filter = dict(filters or {})
         if parsed.champion:
             metadata_filter.setdefault("champion_id", self.store.canonical_champion_id(parsed.champion))
@@ -68,6 +98,61 @@ class HybridRetriever:
         if fused:
             return fused
         return _metadata_fallback(self.store.search_chunks(metadata_filter, limit=limit))
+
+    def _search_matchup_context(self, query: str, limit: int) -> list[dict[str, Any]]:
+        parsed = parse_question(query, resolver=self.store.champion_alias_resolver())
+        if not parsed.champion or not parsed.opponent:
+            return []
+
+        champion_id = self.store.canonical_champion_id(parsed.champion)
+        opponent_id = self.store.canonical_champion_id(parsed.opponent)
+        matchups = self.store.find_matchups(parsed.champion, parsed.opponent, role=parsed.role, patch=parsed.patch)
+        roles = [parsed.role] if parsed.role else [matchup["role"] for matchup in matchups]
+        roles = list(dict.fromkeys(role for role in roles if role))
+
+        direct_filter = {"champion_id": champion_id, "opponent_id": opponent_id, "section": "matchup"}
+        if parsed.patch:
+            direct_filter["patch"] = parsed.patch
+        if parsed.role:
+            direct_filter["role"] = normalize_role(parsed.role) or parsed.role
+
+        results = self._ranked_search(query, direct_filter, limit=limit * 2)
+        if not results:
+            results.extend(_metadata_fallback(self.store.search_chunks(direct_filter, limit=limit)))
+
+        for role in roles[:2]:
+            role_filter = {"champion_id": champion_id, "role": role}
+            opponent_filter = {"champion_id": opponent_id, "role": role}
+            if parsed.patch:
+                role_filter["patch"] = parsed.patch
+                opponent_filter["patch"] = parsed.patch
+            results.extend(
+                _metadata_fallback(
+                    [
+                        chunk
+                        for chunk in self.store.search_chunks(role_filter, limit=20)
+                        if chunk.metadata.get("section") in {"stats", "build", "runes", "skills"}
+                    ][:4]
+                )
+            )
+            results.extend(
+                _metadata_fallback(
+                    [
+                        chunk
+                        for chunk in self.store.search_chunks(opponent_filter, limit=20)
+                        if chunk.metadata.get("section") in {"stats", "build"}
+                    ][:2]
+                )
+            )
+        return _dedupe_results(results)[:limit]
+
+    def _ranked_search(self, query: str, filters: dict[str, str], limit: int) -> list[dict[str, Any]]:
+        bm25_results = self.bm25.search(query, filters=filters, limit=limit)
+        vector_results = [
+            chunk.to_dict()
+            for chunk in self.vector_index.search(query, filters=filters, limit=limit)
+        ]
+        return _fuse_results([("bm25", bm25_results, 0.55), ("vector", vector_results, 0.45)], limit=limit)
 
     def latest_metadata(self) -> dict[str, str] | None:
         snapshot = self.store.latest_snapshot()
@@ -119,3 +204,11 @@ def _metadata_fallback(chunks) -> list[dict[str, Any]]:
         payload["metadata"]["score"] = 0.0
         results.append(payload)
     return results
+
+
+def _dedupe_results(results: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    deduped: dict[str, dict[str, Any]] = {}
+    for result in results:
+        if result["id"] not in deduped:
+            deduped[result["id"]] = result
+    return list(deduped.values())

@@ -99,6 +99,41 @@ class MarkdownAnswerTools(FakeTools):
         }
 
 
+class StructuredHybridTools(FakeTools):
+    def ask_lol_meta(self, question: str) -> dict:
+        self.calls.append(("ask_lol_meta", (question,), {}))
+        return {
+            "answer": "对线建议：辛德拉中单打安妮需要围绕本地数据谨慎处理。",
+            "patch": "16.10",
+            "source": "opgg",
+            "freshness": "2026-05-14T07:00:00+00:00",
+            "generation": {"used": False, "provider": "langchain"},
+            "data": {
+                "structured": {
+                    "type": "matchup_analysis",
+                    "champion": "辛德拉",
+                    "champion_id": "Syndra",
+                    "opponent": "安妮",
+                    "opponent_id": "Annie",
+                    "role": "mid",
+                    "role_label": "中单",
+                    "matchups": [{"matchup": {"win_rate": 0.487, "games": 2400}}],
+                    "champion_snapshot": {"builds": [{"items": ["卢登的伙伴"], "win_rate": 0.536}]},
+                    "opponent_snapshot": {"stats": {"win_rate": 0.506}},
+                },
+                "chunks": [
+                    {
+                        "id": "16.10:Syndra:mid:matchup:Annie",
+                        "text": "辛德拉 中单 对线 安妮：胜率 48.7%，样本 2400 场。",
+                        "metadata": {"retrieval": "bm25", "score": 1.0, "section": "matchup"},
+                    }
+                ],
+            },
+            "rag": {"mode": "structured_hybrid", "context": {}},
+            "llm": {"input": None, "output": {"answer": "unused"}},
+        }
+
+
 def test_parse_line_recognizes_chat_and_commands():
     assert parse_line("Ahri mid 胜率怎么样") == ParsedInput("chat", ["Ahri mid 胜率怎么样"])
     assert parse_line("/stats Ahri mid") == ParsedInput("stats", ["Ahri", "mid"])
@@ -154,6 +189,23 @@ def test_chat_output_cleans_markdown_and_summarizes_structured_data():
     assert "**" not in rendered
     assert "盖伦 上单" in rendered
     assert "- 推荐出装：挺进破坏者" in rendered
+
+
+def test_chat_output_shows_structured_and_retrieval_sections_for_structured_hybrid():
+    output = io.StringIO()
+
+    handle_line("辛德拉怎么打安妮？", StructuredHybridTools(), output)
+
+    rendered = output.getvalue()
+    assert "=== STRUCTURED DATA ===" in rendered
+    assert "mode: structured_hybrid" in rendered
+    assert "champion: 辛德拉" in rendered
+    assert "opponent: 安妮 (Annie)" in rendered
+    assert "matchup #1: win_rate=48.7%, games=2400" in rendered
+    assert "=== RETRIEVAL EVIDENCE ===" in rendered
+    assert "16.10:Syndra:mid:matchup:Annie | retrieval=bm25" in rendered
+    assert rendered.index("=== STRUCTURED DATA ===") < rendered.index("=== RETRIEVAL EVIDENCE ===")
+    assert rendered.index("=== RETRIEVAL EVIDENCE ===") < rendered.index("=== METADATA ===")
 
 
 def test_handle_tool_commands_dispatch_to_lol_tools():

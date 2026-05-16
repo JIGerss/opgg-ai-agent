@@ -10,6 +10,8 @@ from ingestion.models import Champion
 DEFAULT_CHAMPION_ALIAS_OVERLAY = {
     "阿狸": "Ahri",
     "九尾妖狐": "Ahri",
+    "安妮": "Annie",
+    "黑暗之女": "Annie",
     "暗裔剑魔": "Aatrox",
     "剑魔": "Aatrox",
     "厄斐琉斯": "Aphelios",

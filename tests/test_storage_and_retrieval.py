@@ -148,6 +148,57 @@ def test_chinese_matchup_search_filters_opponent_id(tmp_path):
     assert "贾克斯" not in results[0]["text"]
 
 
+def test_structured_matchup_question_without_role_builds_comprehensive_context(tmp_path):
+    store = SQLiteStore(tmp_path / "lol.db")
+    index = LocalVectorIndex(tmp_path / "vectors.json")
+    store.initialize()
+    store.upsert_entity_aliases(
+        [
+            EntityAlias(entity_type="champion", alias="辛德拉", canonical_id="Syndra", locale="zh_CN", source="datadragon"),
+            EntityAlias(entity_type="champion", alias="安妮", canonical_id="Annie", locale="zh_CN", source="datadragon"),
+        ]
+    )
+    syndra = ChampionSnapshot(
+        patch="16.10",
+        region="global",
+        tier="emerald_plus",
+        champion="Syndra",
+        role="mid",
+        fetched_at=datetime(2026, 5, 14, 7, 0, tzinfo=UTC),
+        stats=ChampionStats(win_rate=0.512, pick_rate=0.081, ban_rate=0.042, games=55000),
+        builds=[Build(items=["卢登的伙伴", "法师之靴"], win_rate=0.536, pick_rate=0.32)],
+        runes=[RuneSet(primary="巫术", keystone="奥术彗星", secondary="启迪", win_rate=0.524, pick_rate=0.41)],
+        skills=SkillOrder(order=["Q", "W", "E"], win_rate=0.529, pick_rate=0.62),
+        matchups=[Matchup(opponent="Annie", win_rate=0.487, games=2400)],
+    )
+    annie = ChampionSnapshot(
+        patch="16.10",
+        region="global",
+        tier="emerald_plus",
+        champion="Annie",
+        role="mid",
+        fetched_at=datetime(2026, 5, 14, 7, 0, tzinfo=UTC),
+        stats=ChampionStats(win_rate=0.506, pick_rate=0.044, ban_rate=0.019, games=31000),
+        builds=[Build(items=["海克斯科技火箭腰带", "法师之靴"], win_rate=0.521, pick_rate=0.26)],
+    )
+    store.upsert_snapshot(syndra)
+    store.upsert_snapshot(annie)
+    store.upsert_chunks(index.upsert_chunks_from_snapshot(store.canonicalize_snapshot(syndra), champion_label="辛德拉"))
+    store.upsert_chunks(index.upsert_chunks_from_snapshot(store.canonicalize_snapshot(annie), champion_label="安妮"))
+
+    result = HybridRetriever(store, index).answer_structured("辛德拉怎么打安妮？")
+
+    assert result is not None
+    assert result["type"] == "matchup_analysis"
+    assert result["champion"] == "辛德拉"
+    assert result["opponent"] == "安妮"
+    assert result["role"] == "mid"
+    assert result["role_label"] == "中单"
+    assert result["matchups"][0]["matchup"]["win_rate"] == 0.487
+    assert result["champion_snapshot"]["builds"][0]["items"] == ["卢登的伙伴", "法师之靴"]
+    assert result["opponent_snapshot"]["stats"]["win_rate"] == 0.506
+
+
 def test_chinese_build_search_scores_chinese_chunks(tmp_path):
     store = SQLiteStore(tmp_path / "lol.db")
     index = LocalVectorIndex(tmp_path / "vectors.json")

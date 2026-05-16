@@ -4,6 +4,23 @@ from typing import Any
 
 
 def summarize_structured(data: dict[str, Any]) -> str:
+    if data.get("type") == "matchup_analysis":
+        role = data.get("role_label") or data.get("role")
+        matchups = data.get("matchups") or []
+        matchup = matchups[0].get("matchup", {}) if matchups else {}
+        rate = matchup.get("win_rate")
+        games = matchup.get("games")
+        rate_text = f"胜率 {rate:.1%}" if isinstance(rate, int | float) else "暂无胜率"
+        games_text = f"，样本 {games} 场" if games is not None else ""
+        build_text = ""
+        champion_snapshot = data.get("champion_snapshot") or {}
+        if champion_snapshot.get("builds"):
+            build_text = f"推荐出装可先参考：{', '.join(champion_snapshot['builds'][0]['items'])}。"
+        return (
+            f"对线建议：{data['champion']} {role} 打 {data['opponent']} 的本地直接数据为{rate_text}{games_text}。"
+            f"{build_text}"
+            f"数据版本 {data.get('patch')}，来源 {data.get('source')}，更新时间 {data.get('freshness')}。"
+        )
     if "matchup" in data:
         rate = data["matchup"]["win_rate"]
         role = data.get("role_label") or data.get("role")

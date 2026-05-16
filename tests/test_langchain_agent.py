@@ -157,6 +157,59 @@ def test_langgraph_workflow_skips_hybrid_search_when_structured_data_matches():
     assert answer["patch"] == "14.10"
 
 
+def test_langgraph_workflow_enriches_structured_matchup_questions_with_hybrid_search():
+    class MatchupRetriever:
+        def __init__(self) -> None:
+            self.search_calls = 0
+
+        def answer_structured(self, question):
+            return {
+                "type": "matchup_analysis",
+                "champion": "辛德拉",
+                "champion_id": "Syndra",
+                "opponent": "安妮",
+                "opponent_id": "Annie",
+                "role": "mid",
+                "role_label": "中单",
+                "patch": "16.10",
+                "region": "global",
+                "tier": "emerald_plus",
+                "source": "opgg",
+                "freshness": "2026-05-14T07:00:00+00:00",
+                "matchups": [{"matchup": {"win_rate": 0.487, "games": 2400}}],
+                "champion_snapshot": {"champion": "辛德拉", "builds": [{"items": ["卢登的伙伴"]}]},
+                "opponent_snapshot": {"champion": "安妮", "stats": {"win_rate": 0.506}},
+            }
+
+        def search(self, question):
+            self.search_calls += 1
+            return [
+                {
+                    "id": "16.10:Syndra:mid:matchup:Annie",
+                    "text": "辛德拉 中单 对线 安妮：胜率 48.7%，样本 2400 场。",
+                    "metadata": {
+                        "patch": "16.10",
+                        "source": "opgg",
+                        "freshness": "2026-05-14T07:00:00+00:00",
+                        "retrieval": "bm25",
+                        "score": 1.0,
+                    },
+                }
+            ]
+
+        def latest_metadata(self):
+            return None
+
+    retriever = MatchupRetriever()
+    answer = LangChainLolWorkflow(retriever=retriever, model=None).ask("辛德拉怎么打安妮？")
+
+    assert retriever.search_calls == 1
+    assert answer["rag"]["mode"] == "structured_hybrid"
+    assert answer["data"]["structured"]["champion"] == "辛德拉"
+    assert answer["data"]["chunks"][0]["id"] == "16.10:Syndra:mid:matchup:Annie"
+    assert "对线建议" in answer["answer"]
+
+
 def test_langchain_workflow_routes_chinese_build_question_to_structured_snapshot(tmp_path):
     store = SQLiteStore(tmp_path / "lol.db")
     index = LocalVectorIndex(tmp_path / "vectors.json")

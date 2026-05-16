@@ -361,6 +361,59 @@ class SQLiteStore:
                 }
         return None
 
+    def find_matchups(
+        self,
+        champion: str,
+        opponent: str,
+        role: str | None = None,
+        patch: str | None = None,
+        limit: int = 5,
+    ) -> list[dict[str, Any]]:
+        champion_id = self.canonical_champion_id(champion)
+        opponent_id = self.canonical_champion_id(opponent)
+        clauses = ["(lower(champion_id) = lower(?) OR lower(champion) = lower(?))"]
+        args: list[Any] = [champion_id, champion_id]
+        if role:
+            clauses.append("role = ?")
+            args.append(normalize_role(role))
+        if patch:
+            clauses.append("patch = ?")
+            args.append(patch)
+        with self.connect() as conn:
+            rows = conn.execute(
+                f"""
+                SELECT *
+                FROM champion_snapshots
+                WHERE {' AND '.join(clauses)}
+                ORDER BY patch DESC, fetched_at DESC
+                LIMIT ?
+                """,
+                [*args, limit],
+            ).fetchall()
+
+        results: list[dict[str, Any]] = []
+        for row in rows:
+            snapshot = self._snapshot_row_to_dict(row)
+            for matchup in snapshot["matchups"]:
+                matchup_opponent_id = matchup.get("opponent_id") or matchup["opponent"]
+                if matchup_opponent_id.lower() != opponent_id.lower():
+                    continue
+                results.append(
+                    {
+                        **snapshot_metadata(snapshot),
+                        "champion": snapshot["champion"],
+                        "champion_id": snapshot["champion_id"],
+                        "opponent": matchup["opponent"],
+                        "opponent_id": matchup_opponent_id,
+                        "opponent_label": matchup["opponent"],
+                        "role": snapshot["role"],
+                        "role_label": role_label(snapshot["role"]),
+                        "matchup": matchup,
+                    }
+                )
+                break
+        return results
+
     def search_chunks(self, filters: dict[str, str] | None = None, limit: int = 20) -> list[DocumentChunk]:
         filters = filters or {}
         with self.connect() as conn:

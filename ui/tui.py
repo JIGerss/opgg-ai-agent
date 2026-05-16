@@ -236,7 +236,14 @@ def _print_result(result: dict[str, Any], output: TextIO) -> None:
 def _print_chat_result(result: dict[str, Any], output: TextIO) -> None:
     rag = result.get("rag") or {}
     data = result.get("data")
-    if isinstance(data, dict) and data.get("chunks"):
+    if isinstance(data, dict) and data.get("structured"):
+        _print_section("STRUCTURED DATA", output)
+        if rag:
+            output.write(f"mode: {rag.get('mode', 'unknown')}\n")
+        _print_structured_data(data["structured"], output)
+        _print_section("RETRIEVAL EVIDENCE", output)
+        _print_chunks(data.get("chunks", []), output)
+    elif isinstance(data, dict) and data.get("chunks"):
         _print_section("RETRIEVAL EVIDENCE", output)
         if rag:
             output.write(f"mode: {rag.get('mode', 'unknown')}\n")
@@ -315,6 +322,25 @@ def _print_structured_data(data: dict[str, Any], output: TextIO) -> None:
     matchup = data.get("matchup")
     if matchup:
         output.write(f"matchup: {_format_key_values(_format_metric_value(key, value) for key, value in matchup.items())}\n")
+    for index, matchup_entry in enumerate(data.get("matchups") or [], start=1):
+        matchup_payload = matchup_entry.get("matchup") or {}
+        if matchup_payload:
+            output.write(
+                f"matchup #{index}: "
+                f"{_format_key_values(_format_metric_value(key, value) for key, value in matchup_payload.items())}\n"
+            )
+    champion_snapshot = data.get("champion_snapshot") or {}
+    for index, build in enumerate(champion_snapshot.get("builds") or [], start=1):
+        items = ", ".join(str(item) for item in build.get("items", []))
+        suffix = _format_optional_rates(build)
+        output.write(f"champion build #{index}: {items}{suffix}\n")
+    opponent_snapshot = data.get("opponent_snapshot") or {}
+    opponent_stats = opponent_snapshot.get("stats") or {}
+    if opponent_stats:
+        output.write("opponent stats:\n")
+        for key, value in opponent_stats.items():
+            metric_key, metric_value = _format_metric_value(key, value)
+            output.write(f"  {metric_key}: {metric_value}\n")
 
 
 def _print_chunks(chunks: list[dict[str, Any]], output: TextIO) -> None:

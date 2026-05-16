@@ -21,6 +21,15 @@ def test_parse_question_recognizes_chinese_matchup_aliases():
     assert parsed.wants_matchup is True
 
 
+def test_parse_question_recognizes_syndra_into_annie_matchup():
+    parsed = parse_question("辛德拉怎么打安妮？")
+
+    assert parsed.champion == "Syndra"
+    assert parsed.opponent == "Annie"
+    assert parsed.role is None
+    assert parsed.wants_matchup is True
+
+
 def test_parse_question_can_use_datadragon_backed_alias_resolver():
     resolver = ChampionAliasResolver.from_champions_by_locale(
         {
