@@ -95,6 +95,9 @@ class LolTools:
     def ask_lol_meta(self, question: str) -> dict[str, Any]:
         return self.answerer.ask(question)
 
+    def stream_lol_meta(self, question: str):
+        yield from self.answerer.stream(question)
+
     def search_lol_knowledge(self, query: str, filters: dict[str, str] | None = None) -> dict[str, Any]:
         return {"query": query, "filters": filters or {}, "chunks": self.retriever.search(query, filters=filters)}
 

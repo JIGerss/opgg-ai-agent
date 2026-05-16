@@ -4,7 +4,7 @@ import json
 from typing import Any, TypedDict
 
 from langchain.agents import create_agent
-from langchain_core.messages import AIMessage, HumanMessage, SystemMessage, ToolMessage
+from langchain_core.messages import AIMessage, AIMessageChunk, HumanMessage, SystemMessage, ToolMessage
 from langgraph.graph import END, START, StateGraph
 
 from langchain_agent.formatting import metadata_from_chunks, summarize_chunks, summarize_structured
@@ -60,6 +60,30 @@ class LangChainLolWorkflow:
                 },
             },
         }
+
+    def stream(self, question: str):
+        pre_state = self.graph.invoke({"question": question}, interrupt_before=["generate"])
+        yield {
+            "type": "prefetch",
+            "mode": pre_state.get("rag_mode", "unknown"),
+            "summary": pre_state.get("fallback_answer", ""),
+            "context": pre_state.get("context", {}),
+        }
+        if self.react_agent is None:
+            yield {"type": "answer_start"}
+            yield {"type": "answer_delta", "content": pre_state.get("fallback_answer", "")}
+            yield {"type": "answer_end"}
+            return
+
+        message = HumanMessage(
+            content=(
+                f"用户问题：\n{question}\n\n"
+                f"预检索本地数据 JSON：\n{json.dumps(pre_state.get('context', {}), ensure_ascii=False, indent=2)}\n\n"
+                f"确定性摘要：\n{pre_state.get('fallback_answer', '')}\n\n"
+                "请根据需要主动调用工具核对英雄实体、对线、出装、统计或知识片段，然后给出中文答案。"
+            )
+        )
+        yield from _stream_react_events(self.react_agent, message)
 
     def _build_graph(self):
         graph = StateGraph(WorkflowState)
@@ -243,3 +267,77 @@ def _decode_tool_output(content: Any) -> Any:
         return json.loads(content)
     except json.JSONDecodeError:
         return content
+
+
+def _stream_react_events(agent: Any, message: HumanMessage):
+    final_answer_started = False
+    seen_tool_call_ids: set[str] = set()
+    for mode, event in agent.stream({"messages": [message]}, stream_mode=["updates", "messages"]):
+        if mode != "messages":
+            continue
+        message_event, metadata = event
+        round_number = int(metadata.get("langgraph_step", 0) or 0)
+        if isinstance(message_event, AIMessage):
+            if message_event.tool_calls:
+                for tool_call in message_event.tool_calls:
+                    call_id = tool_call.get("id")
+                    if call_id in seen_tool_call_ids:
+                        continue
+                    seen_tool_call_ids.add(call_id)
+                    yield {
+                        "type": "tool_call",
+                        "round": round_number,
+                        "id": call_id,
+                        "name": tool_call.get("name"),
+                        "args": tool_call.get("args", {}),
+                    }
+                continue
+            content = _clean_final_answer(str(message_event.content or ""))
+            if content:
+                if not final_answer_started:
+                    yield {"type": "answer_start"}
+                    final_answer_started = True
+                yield {"type": "answer_delta", "content": content}
+            continue
+        if isinstance(message_event, AIMessageChunk):
+            if message_event.tool_call_chunks or message_event.tool_calls:
+                continue
+            content = _clean_final_answer(str(message_event.content or ""))
+            if content:
+                if not final_answer_started:
+                    yield {"type": "answer_start"}
+                    final_answer_started = True
+                yield {"type": "answer_delta", "content": content}
+            continue
+        if isinstance(message_event, ToolMessage):
+            yield {
+                "type": "tool_result",
+                "round": round_number,
+                "id": message_event.tool_call_id,
+                "name": message_event.name,
+                "output": _decode_tool_output(message_event.content),
+            }
+    if final_answer_started:
+        yield {"type": "answer_end"}
+
+
+def _clean_final_answer(content: str) -> str:
+    stripped = content.strip()
+    if not stripped:
+        return ""
+    for marker in ("结论：", "结论:"):
+        if marker in stripped and not stripped.startswith(marker):
+            return stripped[stripped.index(marker) :]
+    process_patterns = (
+        "好的，数据齐全了",
+        "数据齐全了",
+        "我已经查询",
+        "我现在来",
+        "接下来我",
+    )
+    if any(pattern in stripped for pattern in process_patterns) and len(stripped) <= 40:
+        return ""
+    for prefix in ("好的，", "好的。", "根据检索结果，", "根据查询结果，"):
+        if stripped.startswith(prefix):
+            return stripped[len(prefix) :].lstrip()
+    return content

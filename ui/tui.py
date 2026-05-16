@@ -60,7 +60,10 @@ def handle_line(line: str, tools: LolTools, output: TextIO = sys.stdout) -> bool
         output.write(HELP_TEXT)
         return True
     if command == "chat":
-        _print_result(tools.ask_lol_meta(args[0]), output)
+        if hasattr(tools, "stream_lol_meta"):
+            _print_stream(tools.stream_lol_meta(args[0]), args[0], output)
+        else:
+            _print_result(tools.ask_lol_meta(args[0]), output)
         return True
     if command == "refresh":
         source, mode, limit = _parse_refresh_args(args)
@@ -281,6 +284,59 @@ def _print_search_result(result: dict[str, Any], output: TextIO) -> None:
 
 def _print_section(title: str, output: TextIO) -> None:
     output.write(f"=== {title} ===\n")
+
+
+def _print_stream(events, question: str, output: TextIO) -> None:
+    output.write("══ QUERY ══\n")
+    output.write(f"{question}\n")
+    current_round = None
+    answer_started = False
+    for event in events:
+        event_type = event.get("type")
+        if event_type == "prefetch":
+            output.write("══ PREFETCH ══\n")
+            output.write(f"mode: {event.get('mode', 'unknown')}\n")
+            summary = event.get("summary")
+            if summary:
+                output.write(f"{_format_markdown_for_terminal(str(summary))}\n")
+            continue
+        if event_type in {"tool_call", "tool_result"}:
+            round_number = event.get("round") or 0
+            if round_number != current_round:
+                current_round = round_number
+                output.write(f"══ REACT ROUND {round_number} ══\n")
+            if event_type == "tool_call":
+                output.write(f"TOOL  {event.get('name', 'unknown')}\n")
+                args = event.get("args") or {}
+                if args:
+                    output.write(f"ARGS  {_format_key_values(args)}\n")
+            else:
+                output.write(f"OUT   {_summarize_stream_output(event.get('output'))}\n")
+            output.flush()
+            continue
+        if event_type == "answer_start":
+            output.write("══ FINAL ANSWER ══\n")
+            answer_started = True
+            output.flush()
+            continue
+        if event_type == "answer_delta":
+            content = _format_markdown_for_terminal(str(event.get("content", "")))
+            if content:
+                if not answer_started:
+                    output.write("══ FINAL ANSWER ══\n")
+                    answer_started = True
+                output.write(content)
+                output.flush()
+            continue
+        if event_type == "answer_end":
+            output.write("\n")
+            output.flush()
+
+
+def _summarize_stream_output(output_payload: Any) -> str:
+    if isinstance(output_payload, dict):
+        return _summarize_tool_output(output_payload)
+    return "" if output_payload is None else str(output_payload)
 
 
 def _print_metadata(result: dict[str, Any], output: TextIO) -> None:

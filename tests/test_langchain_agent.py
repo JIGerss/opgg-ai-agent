@@ -189,6 +189,36 @@ def test_langchain_workflow_uses_react_tools_when_tools_are_available(tmp_path):
     assert answer["rag"]["mode"].endswith("_react")
 
 
+def test_langchain_workflow_streams_react_tool_events_and_filters_process_text(tmp_path):
+    store, retriever = _store_and_retriever(tmp_path)
+    tools = create_lol_langchain_tools(store=store, retriever=retriever)
+    model = ToolCallingChatModel(
+        [
+            AIMessage(
+                content="",
+                tool_calls=[
+                    {
+                        "name": "search_champion_entities",
+                        "args": {"query": "皎月"},
+                        "id": "call_1",
+                    }
+                ],
+            ),
+            AIMessage(content="好的，数据齐全了。结论：需要围绕劫的中单数据来判断。"),
+        ]
+    )
+
+    events = list(LangChainLolWorkflow(retriever=retriever, model=model, tools=tools).stream("劫怎么打皎月？"))
+
+    assert events[0]["type"] == "prefetch"
+    assert {"type": "tool_call", "round": 1, "id": "call_1", "name": "search_champion_entities", "args": {"query": "皎月"}} in events
+    tool_result = next(event for event in events if event["type"] == "tool_result")
+    assert tool_result["output"]["candidates"][0]["champion_id"] == "Diana"
+    answer_text = "".join(event.get("content", "") for event in events if event["type"] == "answer_delta")
+    assert "好的，数据齐全了" not in answer_text
+    assert "结论：需要围绕劫的中单数据来判断。" in answer_text
+
+
 def test_langchain_workflow_falls_back_without_model(tmp_path):
     _store, retriever = _store_and_retriever(tmp_path)
     workflow = LangChainLolWorkflow(retriever=retriever, model=None)

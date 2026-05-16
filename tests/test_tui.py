@@ -143,6 +143,24 @@ class StructuredHybridTools(FakeTools):
         }
 
 
+class StreamingTools(FakeTools):
+    def stream_lol_meta(self, question: str):
+        self.calls.append(("stream_lol_meta", (question,), {}))
+        yield {"type": "prefetch", "mode": "structured_hybrid", "summary": "命中本地结构化和 RAG 预检索。"}
+        yield {"type": "tool_call", "round": 1, "name": "search_champion_entities", "args": {"query": "皎月"}}
+        yield {
+            "type": "tool_result",
+            "round": 1,
+            "name": "search_champion_entities",
+            "output": {"candidates": [{"champion_id": "Diana", "display_name": "黛安娜"}]},
+        }
+        yield {"type": "message", "round": 2, "content": "好的，数据齐全了。"}
+        yield {"type": "answer_start"}
+        yield {"type": "answer_delta", "content": "结论："}
+        yield {"type": "answer_delta", "content": "劫打皎月需要谨慎处理。"}
+        yield {"type": "answer_end"}
+
+
 def test_parse_line_recognizes_chat_and_commands():
     assert parse_line("Ahri mid 胜率怎么样") == ParsedInput("chat", ["Ahri mid 胜率怎么样"])
     assert parse_line("/stats Ahri mid") == ParsedInput("stats", ["Ahri", "mid"])
@@ -219,6 +237,28 @@ def test_chat_output_shows_structured_and_retrieval_sections_for_structured_hybr
     assert rendered.index("=== STRUCTURED DATA ===") < rendered.index("=== RETRIEVAL EVIDENCE ===")
     assert rendered.index("=== RETRIEVAL EVIDENCE ===") < rendered.index("=== TOOL CALLS ===")
     assert rendered.index("=== TOOL CALLS ===") < rendered.index("=== METADATA ===")
+
+
+def test_chat_input_streams_react_rounds_and_filters_process_messages():
+    tools = StreamingTools()
+    output = io.StringIO()
+
+    keep_running = handle_line("劫怎么打皎月？", tools, output)
+
+    assert keep_running is True
+    assert tools.calls == [("stream_lol_meta", ("劫怎么打皎月？",), {})]
+    rendered = output.getvalue()
+    assert "══ QUERY ══" in rendered
+    assert "劫怎么打皎月？" in rendered
+    assert "══ PREFETCH ══" in rendered
+    assert "mode: structured_hybrid" in rendered
+    assert "══ REACT ROUND 1 ══" in rendered
+    assert "TOOL  search_champion_entities" in rendered
+    assert "ARGS  query=皎月" in rendered
+    assert "OUT   黛安娜(Diana)" in rendered
+    assert "══ FINAL ANSWER ══" in rendered
+    assert "结论：劫打皎月需要谨慎处理。" in rendered
+    assert "好的，数据齐全了" not in rendered
 
 
 def test_handle_tool_commands_dispatch_to_lol_tools():
