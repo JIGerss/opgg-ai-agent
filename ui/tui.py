@@ -353,28 +353,7 @@ def _summarize_stream_output(output_payload: Any) -> str:
 
 
 def _format_stream_answer_delta(text: str) -> str:
-    text = _format_markdown_for_terminal(text)
-    stripped = text.strip()
-    if not stripped:
-        return ""
-    for marker in ("结论：", "结论:"):
-        if marker in stripped and not stripped.startswith(marker):
-            return stripped[stripped.index(marker) :]
-    process_patterns = (
-        "好的，数据齐全了",
-        "数据齐全了",
-        "我先确认",
-        "我现在来",
-        "接下来我",
-        "获取更详细",
-        "知识检索",
-    )
-    if any(pattern in stripped for pattern in process_patterns) and len(stripped) <= 80:
-        return ""
-    for prefix in ("好的，", "好的。", "根据检索结果，", "根据查询结果，"):
-        if stripped.startswith(prefix):
-            return stripped[len(prefix) :].lstrip()
-    return text
+    return _format_markdown_for_terminal(text)
 
 
 def _print_metadata(result: dict[str, Any], output: TextIO) -> None:

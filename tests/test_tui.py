@@ -161,12 +161,12 @@ class StreamingTools(FakeTools):
         yield {"type": "answer_end"}
 
 
-class StreamingProcessTextBeforeToolTools(FakeTools):
+class StreamingToolAfterOpenLineTools(FakeTools):
     def stream_lol_meta(self, question: str):
         self.calls.append(("stream_lol_meta", (question,), {}))
         yield {"type": "prefetch", "mode": "hybrid", "summary": "已完成预检索。"}
         yield {"type": "answer_start"}
-        yield {"type": "answer_delta", "content": "我先确认一下英雄实体，然后获取更详细的matchup数据和知识检索。"}
+        yield {"type": "answer_delta", "content": "结论："}
         yield {"type": "tool_call", "round": 1, "name": "search_champion_entities", "args": {"query": "皎月"}}
         yield {
             "type": "tool_result",
@@ -174,7 +174,7 @@ class StreamingProcessTextBeforeToolTools(FakeTools):
             "name": "search_champion_entities",
             "output": {"candidates": [{"champion_id": "Diana", "display_name": "黛安娜"}]},
         }
-        yield {"type": "answer_delta", "content": "结论：劫打皎月要注意换血节奏。"}
+        yield {"type": "answer_delta", "content": "劫打皎月要注意换血节奏。"}
         yield {"type": "answer_end"}
 
 
@@ -277,18 +277,18 @@ def test_chat_input_streams_react_rounds_and_filters_process_messages():
     assert "好的，数据齐全了" not in rendered
 
 
-def test_streaming_output_starts_react_round_on_new_line_and_hides_process_text():
+def test_streaming_output_starts_react_round_on_new_line_without_tui_process_filtering():
     output = io.StringIO()
 
-    handle_line("劫怎么打皎月？", StreamingProcessTextBeforeToolTools(), output)
+    handle_line("劫怎么打皎月？", StreamingToolAfterOpenLineTools(), output)
 
     rendered = output.getvalue()
     assert "══ QUERY ══" not in rendered
-    assert "我先确认一下英雄实体" not in rendered
     assert "\n══ REACT ROUND 1 ══\n" in rendered
-    assert "知识检索。══ REACT ROUND 1 ══" not in rendered
+    assert "结论：══ REACT ROUND 1 ══" not in rendered
     assert "\n══ FINAL ANSWER ══\n" in rendered
-    assert "结论：劫打皎月要注意换血节奏。\n" in rendered
+    assert "结论：\n══ REACT ROUND 1 ══" in rendered
+    assert "劫打皎月要注意换血节奏。\n" in rendered
 
 
 def test_handle_tool_commands_dispatch_to_lol_tools():

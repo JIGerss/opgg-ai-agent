@@ -219,6 +219,19 @@ def test_langchain_workflow_streams_react_tool_events_and_filters_process_text(t
     assert "结论：需要围绕劫的中单数据来判断。" in answer_text
 
 
+def test_react_system_prompt_tells_model_to_omit_process_chatter(tmp_path):
+    store, retriever = _store_and_retriever(tmp_path)
+    tools = create_lol_langchain_tools(store=store, retriever=retriever)
+    model = ToolCallingChatModel([AIMessage(content="结论：直接回答。")])
+
+    LangChainLolWorkflow(retriever=retriever, model=model, tools=tools).ask("劫怎么打皎月？")
+
+    prompt = model._messages[0][0].content
+    assert "最终答案" in prompt
+    assert "不要输出工具调用过程说明" in prompt
+    assert "不要说“好的，数据齐全了”" in prompt
+
+
 def test_langchain_workflow_falls_back_without_model(tmp_path):
     _store, retriever = _store_and_retriever(tmp_path)
     workflow = LangChainLolWorkflow(retriever=retriever, model=None)
