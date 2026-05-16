@@ -341,25 +341,8 @@ class SQLiteStore:
         return [self._snapshot_row_to_dict(row) for row in rows]
 
     def get_matchup(self, champion: str, opponent: str, role: str, patch: str | None = None) -> dict[str, Any] | None:
-        snapshot = self.latest_snapshot(champion=champion, role=role, patch=patch)
-        if not snapshot:
-            return None
-        opponent_id = self.canonical_champion_id(opponent)
-        for matchup in snapshot["matchups"]:
-            matchup_opponent_id = matchup.get("opponent_id") or matchup["opponent"]
-            if matchup_opponent_id.lower() == opponent_id.lower():
-                return {
-                    **snapshot_metadata(snapshot),
-                    "champion": snapshot["champion"],
-                    "champion_id": snapshot["champion_id"],
-                    "opponent": matchup["opponent"],
-                    "opponent_id": matchup_opponent_id,
-                    "opponent_label": matchup["opponent"],
-                    "role": snapshot["role"],
-                    "role_label": role_label(snapshot["role"]),
-                    "matchup": matchup,
-                }
-        return None
+        matchups = self.find_matchups(champion=champion, opponent=opponent, role=role, patch=patch, limit=1)
+        return matchups[0] if matchups else None
 
     def find_matchups(
         self,
@@ -371,6 +354,19 @@ class SQLiteStore:
     ) -> list[dict[str, Any]]:
         champion_id = self.canonical_champion_id(champion)
         opponent_id = self.canonical_champion_id(opponent)
+        results = self._find_direct_matchups(champion_id, opponent_id, role=role, patch=patch, limit=limit)
+        if results:
+            return results
+        return self._find_reverse_matchups(champion, opponent, role=role, patch=patch, limit=limit)
+
+    def _find_direct_matchups(
+        self,
+        champion_id: str,
+        opponent_id: str,
+        role: str | None = None,
+        patch: str | None = None,
+        limit: int = 5,
+    ) -> list[dict[str, Any]]:
         clauses = ["(lower(champion_id) = lower(?) OR lower(champion) = lower(?))"]
         args: list[Any] = [champion_id, champion_id]
         if role:
@@ -412,6 +408,50 @@ class SQLiteStore:
                     }
                 )
                 break
+        return results
+
+    def _find_reverse_matchups(
+        self,
+        champion: str,
+        opponent: str,
+        role: str | None = None,
+        patch: str | None = None,
+        limit: int = 5,
+    ) -> list[dict[str, Any]]:
+        champion_id = self.canonical_champion_id(champion)
+        opponent_id = self.canonical_champion_id(opponent)
+        reverse_rows = self._find_direct_matchups(opponent_id, champion_id, role=role, patch=patch, limit=limit)
+        champion_display = self.champion_display_name(champion_id) or champion_id
+        opponent_display = self.champion_display_name(opponent_id) or opponent_id
+        results: list[dict[str, Any]] = []
+        for reverse in reverse_rows:
+            reverse_matchup = dict(reverse["matchup"])
+            reverse_rate = float(reverse_matchup["win_rate"])
+            matchup = {
+                **reverse_matchup,
+                "opponent": opponent_display,
+                "opponent_id": opponent_id,
+                "win_rate": 1.0 - reverse_rate,
+                "inferred_from_reverse": True,
+                "source_champion": reverse["champion"],
+                "source_champion_id": reverse["champion_id"],
+                "source_opponent": reverse["opponent"],
+                "source_opponent_id": reverse["opponent_id"],
+            }
+            results.append(
+                {
+                    **snapshot_metadata(reverse),
+                    "champion": champion_display,
+                    "champion_id": champion_id,
+                    "opponent": opponent_display,
+                    "opponent_id": opponent_id,
+                    "opponent_label": opponent_display,
+                    "role": reverse["role"],
+                    "role_label": role_label(reverse["role"]),
+                    "matchup": matchup,
+                    "inferred_from_reverse": True,
+                }
+            )
         return results
 
     def search_chunks(self, filters: dict[str, str] | None = None, limit: int = 20) -> list[DocumentChunk]:

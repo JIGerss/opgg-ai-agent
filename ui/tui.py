@@ -351,17 +351,7 @@ def _summarize_stream_output(output_payload: Any) -> str:
 
 
 def _format_stream_answer_delta(text: str) -> str:
-    return _layout_stream_text(_format_markdown_for_terminal(text))
-
-
-def _layout_stream_text(text: str) -> str:
-    if "\n" in text:
-        return text
-    laid_out = re.sub(r"(?<!^)(结论[：:]|依据[：:]|建议[：:]|注意[：:]|出装[：:]|符文[：:]|对线[：:])", r"\n\1", text)
-    laid_out = re.sub(r"(?<=[。！？])(?=(结论[：:]|依据[：:]|建议[：:]|注意[：:]|出装[：:]|符文[：:]|对线[：:]))", "\n", laid_out)
-    if laid_out != text:
-        return laid_out if laid_out.endswith("\n") else f"{laid_out}\n"
-    return text
+    return _format_markdown_for_terminal(text)
 
 
 def _print_metadata(result: dict[str, Any], output: TextIO) -> None:
