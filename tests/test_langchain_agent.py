@@ -12,7 +12,7 @@ from ingestion.models import Build, ChampionSnapshot, ChampionStats
 from langchain_agent.mcp import build_local_mcp_server_config
 from langchain_agent.models import build_langchain_chat_model, build_langchain_embeddings, normalize_openai_base_url
 from langchain_agent.tools import create_lol_langchain_tools
-from langchain_agent.workflow import LangChainLolWorkflow
+from langchain_agent.workflow import LangChainLolWorkflow, _clean_final_answer_delta
 from retrieval.hybrid import HybridRetriever
 from storage.sqlite_store import SQLiteStore
 from storage.vector_index import LocalVectorIndex
@@ -217,6 +217,14 @@ def test_langchain_workflow_streams_react_tool_events_and_filters_process_text(t
     answer_text = "".join(event.get("content", "") for event in events if event["type"] == "answer_delta")
     assert "好的，数据齐全了" not in answer_text
     assert "结论：需要围绕劫的中单数据来判断。" in answer_text
+
+
+def test_streaming_answer_delta_preserves_markdown_whitespace_chunks():
+    chunks = ["##", " ", "盖伦", "\n\n", "-", " **", "核心", "**", "\n"]
+
+    cleaned = "".join(_clean_final_answer_delta(chunk) for chunk in chunks)
+
+    assert cleaned == "## 盖伦\n\n- **核心**\n"
 
 
 def test_react_system_prompt_tells_model_to_omit_process_chatter(tmp_path):

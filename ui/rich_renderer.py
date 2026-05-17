@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import io
+import re
 import sys
 from typing import Any, TextIO
 
@@ -33,8 +34,16 @@ def make_console(output: TextIO, *, width: int = 100) -> Console:
 def render_markdown_to_text(markdown: str, *, width: int = 100) -> str:
     output = io.StringIO()
     console = make_console(output, width=width)
-    console.print(Markdown(markdown))
+    console.print(Markdown(normalize_markdown_for_rich(markdown)))
     return output.getvalue().strip()
+
+
+def normalize_markdown_for_rich(markdown: str) -> str:
+    normalized = markdown.replace("\r\n", "\n").replace("\r", "\n")
+    normalized = re.sub(r"(?m)^(#{1,6})(?!#)\s*([^|\n#][^|\n]*?)\|", r"\1 \2\n|", normalized)
+    normalized = re.sub(r"(?m)^(#{1,6})(?!#)(?=\S)", r"\1 ", normalized)
+    normalized = re.sub(r"\|\s+\|", "|\n|", normalized)
+    return normalized
 
 
 class RichMarkdownStreamBuffer:
@@ -65,7 +74,7 @@ class RichTuiRenderer:
         self.console.print(Text(title, style="bold cyan"))
 
     def print_markdown(self, markdown: str) -> None:
-        self.console.print(Markdown(markdown))
+        self.console.print(Markdown(normalize_markdown_for_rich(markdown)))
 
     def print_text(self, text: str, *, end: str = "\n") -> None:
         self.console.print(Text.from_ansi(text), end=end)

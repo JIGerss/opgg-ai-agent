@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import io
 
-from ui.rich_renderer import RichMarkdownStreamBuffer, render_markdown_to_text
+from ui.rich_renderer import RichMarkdownStreamBuffer, normalize_markdown_for_rich, render_markdown_to_text
 from ui.tui import ParsedInput, handle_line, parse_line
 
 
@@ -279,6 +279,24 @@ def test_markdown_formatter_renders_headings_lists_and_tables_for_terminal():
     assert "54.8%" in rendered
     assert "Sterak's Gage" in rendered
     assert "52.1%" in rendered
+
+
+def test_markdown_formatter_normalizes_deepseek_compact_headings_and_tables():
+    markdown = "##盖伦 vs锐雯对线指南\n\n###双方基础数据对比|英雄 |胜率 |\n|---|---| | 盖伦 |52.0% | | 锐雯 |50.0% |"
+
+    normalized = normalize_markdown_for_rich(markdown)
+    rendered = render_markdown_to_text(markdown)
+
+    assert "## 盖伦" in normalized
+    assert "### 双方基础数据对比\n|英雄" in normalized
+    assert "| 盖伦 |52.0% |" in normalized
+    assert "##盖伦" not in rendered
+    assert "###双方" not in rendered
+    assert "|英雄" not in rendered
+    assert "盖伦" in rendered
+    assert "锐雯" in rendered
+    assert "52.0%" in rendered
+    assert "50.0%" in rendered
 
 
 def test_chat_output_shows_structured_and_retrieval_sections_for_structured_hybrid():

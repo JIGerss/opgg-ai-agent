@@ -307,7 +307,7 @@ def _stream_react_events(agent: Any, message: HumanMessage):
         if isinstance(message_event, AIMessageChunk):
             if message_event.tool_call_chunks or message_event.tool_calls:
                 continue
-            content = _clean_final_answer(str(message_event.content or ""))
+            content = _clean_final_answer_delta(str(message_event.content or ""))
             if content:
                 if not final_answer_started:
                     yield {"type": "answer_start"}
@@ -346,3 +346,9 @@ def _clean_final_answer(content: str) -> str:
         if stripped.startswith(prefix):
             return stripped[len(prefix) :].lstrip()
     return content
+
+
+def _clean_final_answer_delta(content: str) -> str:
+    if content and content.isspace():
+        return content
+    return _clean_final_answer(content)
