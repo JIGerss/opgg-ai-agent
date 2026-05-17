@@ -6,3 +6,4 @@ data/
 .env
 ui/
 .idea
+AGENTS.md
