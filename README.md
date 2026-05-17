@@ -1,6 +1,6 @@
 # OPGG AI Agent
 
-Local stdio MCP server and LangChain agent for League of Legends meta questions. It stores Riot/Data Dragon static data and OP.GG-style Global Emerald+ snapshots in SQLite, builds local retrieval chunks, and exposes MCP tools, LangChain tools, and a command-line TUI for stats, builds, matchups, refreshes, and hybrid search.
+Local stdio MCP server and LangChain agent for League of Legends meta questions. It stores Riot/Data Dragon static data and OP.GG-style Global Emerald+ snapshots in SQLite, builds local retrieval chunks, and exposes MCP tools, LangChain tools, and a Textual TUI for stats, builds, matchups, refreshes, and hybrid search.
 
 ## Setup
 
@@ -44,11 +44,13 @@ opgg-ai-agent
 
 The default transport is stdio through the MCP Python SDK.
 
-For the local command-line chat UI:
+For the local Textual chat UI:
 
 ```powershell
 opgg-ai-agent-tui
 ```
+
+The TUI shows a scrollable chat feed with a fixed command input at the bottom. Natural-language answers are rendered as Markdown. Retrieval, structured data, tool calls, tool results, and metadata are shown as collapsed detail panels so the final answer stays separate from process output.
 
 TUI commands:
 
@@ -64,7 +66,7 @@ TUI commands:
 - `/help`
 - `/exit`
 
-`/search` prints a compact chunk summary with retrieval source and score before the full JSON payload.
+`/search` shows retrieval source and score in an expandable retrieval detail panel.
 
 Typical local RAG flow:
 
