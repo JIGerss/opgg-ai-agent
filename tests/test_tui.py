@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import io
 
-from ui.tui import ParsedInput, handle_line, parse_line
+from ui.tui import ParsedInput, handle_line, parse_line, _format_markdown_for_terminal
 
 
 class FakeTools:
@@ -178,6 +178,16 @@ class StreamingToolAfterOpenLineTools(FakeTools):
         yield {"type": "answer_end"}
 
 
+class StreamingMarkdownTools(FakeTools):
+    def stream_lol_meta(self, question: str):
+        self.calls.append(("stream_lol_meta", (question,), {}))
+        yield {"type": "answer_start"}
+        yield {"type": "answer_delta", "content": "# Summary\n\n- **Stridebreaker**\n"}
+        yield {"type": "answer_delta", "content": "| Item | Win Rate |\n| --- | ---: |\n"}
+        yield {"type": "answer_delta", "content": "| Sterak's Gage | 52.1% |\n"}
+        yield {"type": "answer_end"}
+
+
 def test_parse_line_recognizes_chat_and_commands():
     assert parse_line("Ahri mid 胜率怎么样") == ParsedInput("chat", ["Ahri mid 胜率怎么样"])
     assert parse_line("/stats Ahri mid") == ParsedInput("stats", ["Ahri", "mid"])
@@ -235,6 +245,34 @@ def test_chat_output_cleans_markdown_and_summarizes_structured_data():
     assert "- 推荐出装：挺进破坏者" in rendered
 
 
+def test_markdown_formatter_renders_headings_lists_and_tables_for_terminal():
+    markdown = """# Matchup Summary
+
+## Build
+- **Stridebreaker**
+* `Plated Steelcaps`
+1. Trade after Q cooldown.
+
+| Item | Win Rate |
+| --- | ---: |
+| Stridebreaker | 54.8% |
+| Sterak's Gage | 52.1% |
+"""
+
+    rendered = _format_markdown_for_terminal(markdown)
+
+    assert "== Matchup Summary ==" in rendered
+    assert "-- Build --" in rendered
+    assert "- Stridebreaker" in rendered
+    assert "- Plated Steelcaps" in rendered
+    assert "1. Trade after Q cooldown." in rendered
+    assert "| Item |" not in rendered
+    assert "---" not in rendered
+    assert "Item            Win Rate" in rendered
+    assert "Stridebreaker   54.8%" in rendered
+    assert "Sterak's Gage   52.1%" in rendered
+
+
 def test_chat_output_shows_structured_and_retrieval_sections_for_structured_hybrid():
     output = io.StringIO()
 
@@ -289,6 +327,18 @@ def test_streaming_output_starts_react_round_on_new_line_without_tui_process_fil
     assert "══ FINAL ANSWER ══" not in rendered
     assert "结论：\n══ REACT ROUND 1 ══" in rendered
     assert "劫打皎月要注意换血节奏。\n" in rendered
+
+
+def test_streaming_answer_renders_markdown_when_lines_complete():
+    output = io.StringIO()
+
+    handle_line("盖伦上单出什么", StreamingMarkdownTools(), output)
+
+    rendered = output.getvalue()
+    assert "== Summary ==" in rendered
+    assert "- Stridebreaker" in rendered
+    assert "| Item |" not in rendered
+    assert "Sterak's Gage   52.1%" in rendered
 
 
 def test_handle_tool_commands_dispatch_to_lol_tools():

@@ -4,6 +4,7 @@ import json
 import re
 import shlex
 import sys
+import unicodedata
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, TextIO
@@ -290,9 +291,27 @@ def _print_stream(events, question: str, output: TextIO) -> None:
     current_round = None
     answer_started = False
     line_open = False
+    answer_formatter = _TerminalMarkdownStreamFormatter()
+
+    def write_answer_content(content: str) -> None:
+        nonlocal answer_started, line_open
+        if not content:
+            return
+        if not answer_started:
+            if line_open:
+                output.write("\n")
+            answer_started = True
+        output.write(content)
+        line_open = not content.endswith("\n")
+        output.flush()
+
+    def flush_answer_pending() -> None:
+        write_answer_content(answer_formatter.flush())
+
     for event in events:
         event_type = event.get("type")
         if event_type == "prefetch":
+            flush_answer_pending()
             if line_open:
                 output.write("\n")
                 line_open = False
@@ -303,6 +322,7 @@ def _print_stream(events, question: str, output: TextIO) -> None:
                 output.write(f"{_format_markdown_for_terminal(str(summary))}\n")
             continue
         if event_type in {"tool_call", "tool_result"}:
+            flush_answer_pending()
             if line_open:
                 output.write("\n")
                 line_open = False
@@ -327,17 +347,11 @@ def _print_stream(events, question: str, output: TextIO) -> None:
             output.flush()
             continue
         if event_type == "answer_delta":
-            content = _format_stream_answer_delta(str(event.get("content", "")))
-            if content:
-                if not answer_started:
-                    if line_open:
-                        output.write("\n")
-                    answer_started = True
-                output.write(content)
-                line_open = not content.endswith("\n")
-                output.flush()
+            content = _format_stream_answer_delta(str(event.get("content", "")), answer_formatter)
+            write_answer_content(content)
             continue
         if event_type == "answer_end":
+            flush_answer_pending()
             if line_open:
                 output.write("\n")
                 line_open = False
@@ -350,8 +364,10 @@ def _summarize_stream_output(output_payload: Any) -> str:
     return "" if output_payload is None else str(output_payload)
 
 
-def _format_stream_answer_delta(text: str) -> str:
-    return _format_markdown_for_terminal(text)
+def _format_stream_answer_delta(text: str, formatter: "_TerminalMarkdownStreamFormatter | None" = None) -> str:
+    if formatter is None:
+        formatter = _TerminalMarkdownStreamFormatter()
+    return formatter.push(text)
 
 
 def _print_metadata(result: dict[str, Any], output: TextIO) -> None:
@@ -494,10 +510,146 @@ def _format_optional_rates(payload: dict[str, Any]) -> str:
 
 
 def _format_markdown_for_terminal(text: str) -> str:
+    formatter = _TerminalMarkdownStreamFormatter()
+    return (formatter.push(text) + formatter.flush()).strip()
+
+
+class _TerminalMarkdownStreamFormatter:
+    def __init__(self) -> None:
+        self._line_buffer = ""
+        self._table_lines: list[str] = []
+
+    def push(self, text: str) -> str:
+        if not text:
+            return ""
+        self._line_buffer += text.replace("\r\n", "\n").replace("\r", "\n")
+        rendered: list[str] = []
+        while "\n" in self._line_buffer:
+            line, self._line_buffer = self._line_buffer.split("\n", 1)
+            rendered.append(self._format_complete_line(line))
+        return "".join(rendered)
+
+    def flush(self) -> str:
+        rendered = []
+        if self._line_buffer:
+            rendered.append(self._format_partial_line(self._line_buffer))
+            self._line_buffer = ""
+        rendered.append(self._flush_table(trailing_newline=False))
+        return "".join(rendered)
+
+    def _format_complete_line(self, line: str) -> str:
+        if _is_markdown_table_line(line):
+            self._table_lines.append(line)
+            return ""
+        rendered = self._flush_table(trailing_newline=True)
+        rendered += f"{_format_markdown_line(line)}\n"
+        return rendered
+
+    def _format_partial_line(self, line: str) -> str:
+        if _is_markdown_table_line(line):
+            self._table_lines.append(line)
+            return ""
+        return self._flush_table(trailing_newline=True) + _format_markdown_line(line)
+
+    def _flush_table(self, trailing_newline: bool) -> str:
+        if not self._table_lines:
+            return ""
+        table_lines = self._table_lines
+        self._table_lines = []
+        rendered = _format_markdown_table(table_lines)
+        if rendered and trailing_newline:
+            return f"{rendered}\n"
+        return rendered
+
+
+def _format_markdown_line(line: str) -> str:
+    stripped = line.strip()
+    heading_match = re.match(r"^(#{1,6})\s+(.+?)\s*#*$", stripped)
+    if heading_match:
+        level = len(heading_match.group(1))
+        title = _strip_inline_markdown(heading_match.group(2).strip())
+        if level == 1:
+            return f"== {title} =="
+        if level == 2:
+            return f"-- {title} --"
+        return title
+
+    bullet_match = re.match(r"^(\s*)[-*+]\s+(.+)$", line)
+    if bullet_match:
+        return f"{bullet_match.group(1)}- {_strip_inline_markdown(bullet_match.group(2).strip())}"
+
+    numbered_match = re.match(r"^(\s*)(\d+[.)])\s+(.+)$", line)
+    if numbered_match:
+        return (
+            f"{numbered_match.group(1)}{numbered_match.group(2)} "
+            f"{_strip_inline_markdown(numbered_match.group(3).strip())}"
+        )
+
+    return _strip_inline_markdown(line)
+
+
+def _strip_inline_markdown(text: str) -> str:
+    text = re.sub(r"`([^`]*)`", r"\1", text)
+    text = re.sub(r"!\[([^\]]*)\]\([^)]+\)", r"\1", text)
+    text = re.sub(r"\[([^\]]+)\]\([^)]+\)", r"\1", text)
+    text = re.sub(r"\*\*\*(.*?)\*\*\*", r"\1", text)
     text = re.sub(r"\*\*(.*?)\*\*", r"\1", text)
     text = re.sub(r"__(.*?)__", r"\1", text)
-    text = re.sub(r"`([^`]*)`", r"\1", text)
-    return text.strip()
+    text = re.sub(r"(?<!\*)\*([^*\n]+)\*(?!\*)", r"\1", text)
+    text = re.sub(r"(?<!_)_([^_\n]+)_(?!_)", r"\1", text)
+    return text
+
+
+def _is_markdown_table_line(line: str) -> bool:
+    stripped = line.strip()
+    return "|" in stripped and (stripped.startswith("|") or stripped.endswith("|"))
+
+
+def _format_markdown_table(lines: list[str]) -> str:
+    rows = [_split_markdown_table_row(line) for line in lines]
+    separator_index = next((index for index, row in enumerate(rows) if _is_markdown_table_separator(row)), None)
+    if separator_index is None:
+        return "\n".join(_format_markdown_line(line) for line in lines)
+
+    visible_rows = rows[:separator_index] + rows[separator_index + 1 :]
+    if not visible_rows:
+        return ""
+    column_count = max(len(row) for row in visible_rows)
+    normalized_rows = [
+        [_strip_inline_markdown(cell) for cell in row] + [""] * (column_count - len(row)) for row in visible_rows
+    ]
+    widths = [
+        max(_display_width(row[column]) for row in normalized_rows)
+        for column in range(column_count)
+    ]
+    return "\n".join(
+        "   ".join(_pad_display_width(cell, widths[index]) for index, cell in enumerate(row)).rstrip()
+        for row in normalized_rows
+    )
+
+
+def _split_markdown_table_row(line: str) -> list[str]:
+    stripped = line.strip()
+    if stripped.startswith("|"):
+        stripped = stripped[1:]
+    if stripped.endswith("|"):
+        stripped = stripped[:-1]
+    return [cell.strip() for cell in stripped.split("|")]
+
+
+def _is_markdown_table_separator(row: list[str]) -> bool:
+    return bool(row) and all(re.fullmatch(r":?-{3,}:?", cell.strip()) for cell in row)
+
+
+def _display_width(text: str) -> int:
+    width = 0
+    for char in text:
+        width += 2 if unicodedata.east_asian_width(char) in {"F", "W"} else 1
+    return width
+
+
+def _pad_display_width(text: str, width: int) -> str:
+    return text + " " * max(width - _display_width(text), 0)
 
 
 if __name__ == "__main__":
