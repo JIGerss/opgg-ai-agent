@@ -2,8 +2,7 @@ from __future__ import annotations
 
 import io
 
-from ui.rich_renderer import RichMarkdownStreamBuffer, normalize_markdown_for_rich, render_markdown_to_text
-from ui.tui import ParsedInput, handle_line, parse_line
+from ui.tui import PlainStreamBuffer, ParsedInput, handle_line, parse_line
 
 
 class FakeTools:
@@ -245,58 +244,9 @@ def test_chat_output_cleans_markdown_and_summarizes_structured_data():
     assert "build #1: 挺进破坏者" in rendered
     assert "ANSWER" in rendered
     assert "=== ANSWER ===" not in rendered
-    assert "**" not in rendered
+    assert "**" in rendered
     assert "盖伦 上单" in rendered
-    assert "推荐出装：挺进破坏者" in rendered
-
-
-def test_markdown_formatter_renders_headings_lists_and_tables_for_terminal():
-    markdown = """# Matchup Summary
-
-## Build
-- **Stridebreaker**
-* `Plated Steelcaps`
-1. Trade after Q cooldown.
-
-| Item | Win Rate |
-| --- | ---: |
-| Stridebreaker | 54.8% |
-| Sterak's Gage | 52.1% |
-"""
-
-    rendered = render_markdown_to_text(markdown)
-
-    assert "Matchup Summary" in rendered
-    assert "Build" in rendered
-    assert "Stridebreaker" in rendered
-    assert "Plated Steelcaps" in rendered
-    assert "Trade after Q cooldown." in rendered
-    assert "| Item |" not in rendered
-    assert "---" not in rendered
-    assert "Item" in rendered
-    assert "Win Rate" in rendered
-    assert "Stridebreaker" in rendered
-    assert "54.8%" in rendered
-    assert "Sterak's Gage" in rendered
-    assert "52.1%" in rendered
-
-
-def test_markdown_formatter_normalizes_deepseek_compact_headings_and_tables():
-    markdown = "##盖伦 vs锐雯对线指南\n\n###双方基础数据对比|英雄 |胜率 |\n|---|---| | 盖伦 |52.0% | | 锐雯 |50.0% |"
-
-    normalized = normalize_markdown_for_rich(markdown)
-    rendered = render_markdown_to_text(markdown)
-
-    assert "## 盖伦" in normalized
-    assert "### 双方基础数据对比\n|英雄" in normalized
-    assert "| 盖伦 |52.0% |" in normalized
-    assert "##盖伦" not in rendered
-    assert "###双方" not in rendered
-    assert "|英雄" not in rendered
-    assert "盖伦" in rendered
-    assert "锐雯" in rendered
-    assert "52.0%" in rendered
-    assert "50.0%" in rendered
+    assert "- **推荐出装**：挺进破坏者" in rendered
 
 
 def test_chat_output_shows_structured_and_retrieval_sections_for_structured_hybrid():
@@ -363,29 +313,29 @@ def test_streaming_answer_renders_markdown_when_lines_complete():
 
     rendered = output.getvalue()
     assert "Summary" in rendered
-    assert "== Summary ==" not in rendered
+    assert "# Summary" in rendered
     assert "Stridebreaker" in rendered
-    assert "| Item |" not in rendered
+    assert "| Item |" in rendered
+    assert "| --- | ---: |" in rendered
     assert "StridebreakerItem" not in rendered
     assert "Sterak's Gage" in rendered
     assert "52.1%" in rendered
 
 
 def test_streaming_answer_delta_buffers_until_markdown_boundary_or_end():
-    buffer = RichMarkdownStreamBuffer()
+    buffer = PlainStreamBuffer()
 
     assert buffer.push("## 结论") == ""
     assert buffer.push("\n\n- **劫**打皎月需要谨慎处理。") == ""
     rendered = buffer.push("\n\n")
 
     assert "结论" in rendered
-    assert "劫打皎月需要谨慎处理。" in rendered
-    assert "**" not in rendered
+    assert "**劫**打皎月需要谨慎处理。" in rendered
     assert buffer.flush() == ""
 
 
 def test_streaming_markdown_blocks_keep_blank_line_between_flushes():
-    buffer = RichMarkdownStreamBuffer()
+    buffer = PlainStreamBuffer()
 
     first = buffer.push("## 标题\n\n")
     second = buffer.push("- **核心**：挺进破坏者\n\n")

@@ -11,7 +11,6 @@ from typing import Any, TextIO
 from config import Settings
 from ingestion.models import normalize_role
 from mcp_server.tools import LolTools
-from ui.rich_renderer import RichMarkdownStreamBuffer, RichTuiRenderer
 
 
 HELP_TEXT = """Commands:
@@ -230,32 +229,30 @@ def _print_result(result: dict[str, Any], output: TextIO) -> None:
         _print_chat_result(result, output)
         return
 
-    renderer = RichTuiRenderer(output)
-    renderer.print_section("TOOL RESULT")
+    _print_section("TOOL RESULT", output)
     if result.get("error"):
-        renderer.print_error(str(result["error"]), str(result.get("message", "")))
+        output.write(f"{result['error']}: {result.get('message', '')}\n")
     output.write(json.dumps(result, ensure_ascii=False, indent=2, sort_keys=True))
     output.write("\n")
 
 
 def _print_chat_result(result: dict[str, Any], output: TextIO) -> None:
-    renderer = RichTuiRenderer(output)
     rag = result.get("rag") or {}
     data = result.get("data")
     if isinstance(data, dict) and data.get("structured"):
-        renderer.print_section("STRUCTURED DATA")
+        _print_section("STRUCTURED DATA", output)
         if rag:
             output.write(f"mode: {rag.get('mode', 'unknown')}\n")
         _print_structured_data(data["structured"], output)
-        renderer.print_section("RETRIEVAL EVIDENCE")
+        _print_section("RETRIEVAL EVIDENCE", output)
         _print_chunks(data.get("chunks", []), output)
     elif isinstance(data, dict) and data.get("chunks"):
-        renderer.print_section("RETRIEVAL EVIDENCE")
+        _print_section("RETRIEVAL EVIDENCE", output)
         if rag:
             output.write(f"mode: {rag.get('mode', 'unknown')}\n")
         _print_chunks(data.get("chunks", []), output)
     else:
-        renderer.print_section("STRUCTURED DATA")
+        _print_section("STRUCTURED DATA", output)
         if rag:
             output.write(f"mode: {rag.get('mode', 'unknown')}\n")
         if isinstance(data, dict):
@@ -263,20 +260,20 @@ def _print_chat_result(result: dict[str, Any], output: TextIO) -> None:
 
     tool_calls = (result.get("tools") or {}).get("calls") or []
     if tool_calls:
-        renderer.print_section("TOOL CALLS")
+        _print_section("TOOL CALLS", output)
         _print_tool_calls(tool_calls, output)
 
-    renderer.print_section("METADATA")
+    _print_section("METADATA", output)
     _print_metadata(result, output)
 
-    renderer.print_section("ANSWER")
-    renderer.print_markdown(str(result["answer"]))
+    _print_section("ANSWER", output)
+    output.write(f"{str(result['answer']).rstrip()}\n")
     if result.get("error"):
-        renderer.print_error(str(result["error"]), str(result.get("message", "")))
+        output.write(f"{result['error']}: {result.get('message', '')}\n")
 
 
 def _print_search_result(result: dict[str, Any], output: TextIO) -> None:
-    RichTuiRenderer(output).print_section("RETRIEVAL RESULTS")
+    _print_section("RETRIEVAL RESULTS", output)
     output.write(f"query: {result.get('query', '')}\n")
     filters = result.get("filters") or {}
     if filters:
@@ -285,15 +282,14 @@ def _print_search_result(result: dict[str, Any], output: TextIO) -> None:
 
 
 def _print_section(title: str, output: TextIO) -> None:
-    RichTuiRenderer(output).print_section(title)
+    output.write(f"{title}\n")
 
 
 def _print_stream(events, question: str, output: TextIO) -> None:
     current_round = None
     answer_started = False
     line_open = False
-    answer_formatter = RichMarkdownStreamBuffer()
-    renderer = RichTuiRenderer(output)
+    answer_formatter = PlainStreamBuffer()
 
     def write_answer_content(content: str) -> None:
         nonlocal answer_started, line_open
@@ -317,11 +313,11 @@ def _print_stream(events, question: str, output: TextIO) -> None:
             if line_open:
                 output.write("\n")
                 line_open = False
-            renderer.print_section("PREFETCH")
+            _print_section("PREFETCH", output)
             output.write(f"mode: {event.get('mode', 'unknown')}\n")
             summary = event.get("summary")
             if summary:
-                renderer.print_markdown(str(summary))
+                output.write(f"{str(summary).rstrip()}\n")
             continue
         if event_type in {"tool_call", "tool_result"}:
             flush_answer_pending()
@@ -331,7 +327,7 @@ def _print_stream(events, question: str, output: TextIO) -> None:
             round_number = event.get("round") or 0
             if round_number != current_round:
                 current_round = round_number
-                renderer.print_section(f"REACT ROUND {round_number}")
+                _print_section(f"REACT ROUND {round_number}", output)
             if event_type == "tool_call":
                 output.write(f"TOOL  {event.get('name', 'unknown')}\n")
                 args = event.get("args") or {}
@@ -366,10 +362,28 @@ def _summarize_stream_output(output_payload: Any) -> str:
     return "" if output_payload is None else str(output_payload)
 
 
-def _format_stream_answer_delta(text: str, formatter: "RichMarkdownStreamBuffer | None" = None) -> str:
+def _format_stream_answer_delta(text: str, formatter: "PlainStreamBuffer | None" = None) -> str:
     if formatter is None:
-        formatter = RichMarkdownStreamBuffer()
+        formatter = PlainStreamBuffer()
     return formatter.push(text)
+
+
+class PlainStreamBuffer:
+    def __init__(self) -> None:
+        self._buffer = ""
+
+    def push(self, text: str) -> str:
+        self._buffer += text
+        if self._buffer.replace("\r\n", "\n").replace("\r", "\n").endswith("\n\n"):
+            return self.flush()
+        return ""
+
+    def flush(self) -> str:
+        if not self._buffer:
+            return ""
+        rendered = self._buffer.rstrip() + "\n\n"
+        self._buffer = ""
+        return rendered
 
 
 def _print_metadata(result: dict[str, Any], output: TextIO) -> None:
