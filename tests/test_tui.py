@@ -334,7 +334,7 @@ def test_streaming_output_starts_react_round_on_new_line_without_tui_process_fil
     assert "\nREACT ROUND 1\n" in rendered
     assert "结论：REACT ROUND 1" not in rendered
     assert "FINAL ANSWER" not in rendered
-    assert "结论：\nREACT ROUND 1" in rendered
+    assert "结论：\n\nREACT ROUND 1" in rendered
     assert "劫打皎月要注意换血节奏。\n" in rendered
 
 
@@ -364,6 +364,21 @@ def test_streaming_answer_delta_buffers_until_markdown_boundary_or_end():
     assert "劫打皎月需要谨慎处理。" in rendered
     assert "**" not in rendered
     assert buffer.flush() == ""
+
+
+def test_streaming_markdown_blocks_keep_blank_line_between_flushes():
+    buffer = RichMarkdownStreamBuffer()
+
+    first = buffer.push("## 标题\n\n")
+    second = buffer.push("- **核心**：挺进破坏者\n\n")
+    third = buffer.push("| 装备 | 作用 |\n| --- | --- |\n| 挺进破坏者 | 留人 |\n")
+    third += buffer.flush()
+    rendered = first + second + third
+
+    assert "标题\n\n" in rendered
+    assert "挺进破坏者\n\n" in rendered
+    assert "装备" in rendered
+    assert "作用" in rendered
 
 
 def test_handle_tool_commands_dispatch_to_lol_tools():

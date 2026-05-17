@@ -52,8 +52,8 @@ class RichMarkdownStreamBuffer:
             return ""
         rendered = render_markdown_to_text(self._buffer)
         self._buffer = ""
-        if rendered and not rendered.endswith("\n"):
-            rendered += "\n"
+        if rendered:
+            rendered = rendered.rstrip() + "\n\n"
         return rendered
 
 
