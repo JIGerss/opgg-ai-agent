@@ -2,14 +2,8 @@ from __future__ import annotations
 
 import io
 
-from ui.tui import (
-    ParsedInput,
-    handle_line,
-    parse_line,
-    _TerminalMarkdownStreamFormatter,
-    _format_markdown_for_terminal,
-    _format_stream_answer_delta,
-)
+from ui.rich_renderer import RichMarkdownStreamBuffer, render_markdown_to_text
+from ui.tui import ParsedInput, handle_line, parse_line
 
 
 class FakeTools:
@@ -189,7 +183,7 @@ class StreamingMarkdownTools(FakeTools):
     def stream_lol_meta(self, question: str):
         self.calls.append(("stream_lol_meta", (question,), {}))
         yield {"type": "answer_start"}
-        yield {"type": "answer_delta", "content": "# Summary\n\n- **Stridebreaker**\n"}
+        yield {"type": "answer_delta", "content": "# Summary\n\n- **Stridebreaker**\n\n"}
         yield {"type": "answer_delta", "content": "| Item | Win Rate |\n| --- | ---: |\n"}
         yield {"type": "answer_delta", "content": "| Sterak's Gage | 52.1% |\n"}
         yield {"type": "answer_end"}
@@ -215,19 +209,22 @@ def test_handle_chat_input_calls_ask_and_prints_metadata():
     assert keep_running is True
     assert tools.calls == [("ask_lol_meta", ("Ahri mid 胜率怎么样",), {})]
     rendered = output.getvalue()
-    assert "=== ANSWER ===" in rendered
+    assert "ANSWER" in rendered
+    assert "=== ANSWER ===" not in rendered
     assert "Ahri mid has a 51.8% win rate." in rendered
     assert rendered.count("Ahri mid has a 51.8% win rate.") == 1
-    assert "=== METADATA ===" in rendered
+    assert "METADATA" in rendered
+    assert "=== METADATA ===" not in rendered
     assert "patch: 14.10" in rendered
     assert "source: opgg" in rendered
     assert "freshness: 2026-05-12T07:00:00+00:00" in rendered
     assert 'generation: {"provider": "langchain", "used": true}' in rendered
-    assert "=== STRUCTURED DATA ===" in rendered
+    assert "STRUCTURED DATA" in rendered
+    assert "=== STRUCTURED DATA ===" not in rendered
     assert "mode: structured" in rendered
     assert "champion: Ahri" in rendered
-    assert rendered.index("=== STRUCTURED DATA ===") < rendered.index("=== METADATA ===")
-    assert rendered.index("=== METADATA ===") < rendered.index("=== ANSWER ===")
+    assert rendered.index("STRUCTURED DATA") < rendered.index("METADATA")
+    assert rendered.index("METADATA") < rendered.index("ANSWER")
     assert "=== RAG CONTEXT ===" not in rendered
     assert "=== LLM OUTPUT ===" not in rendered
     assert "=== LLM INPUT ===" not in rendered
@@ -241,15 +238,16 @@ def test_chat_output_cleans_markdown_and_summarizes_structured_data():
     handle_line("盖伦上单出什么", MarkdownAnswerTools(), output)
 
     rendered = output.getvalue()
-    assert "=== STRUCTURED DATA ===" in rendered
+    assert "STRUCTURED DATA" in rendered
     assert "champion: 盖伦" in rendered
     assert "role: 上单 (top)" in rendered
     assert "win_rate: 52.1%" in rendered
     assert "build #1: 挺进破坏者" in rendered
-    assert "=== ANSWER ===" in rendered
+    assert "ANSWER" in rendered
+    assert "=== ANSWER ===" not in rendered
     assert "**" not in rendered
     assert "盖伦 上单" in rendered
-    assert "- 推荐出装：挺进破坏者" in rendered
+    assert "推荐出装：挺进破坏者" in rendered
 
 
 def test_markdown_formatter_renders_headings_lists_and_tables_for_terminal():
@@ -266,18 +264,21 @@ def test_markdown_formatter_renders_headings_lists_and_tables_for_terminal():
 | Sterak's Gage | 52.1% |
 """
 
-    rendered = _format_markdown_for_terminal(markdown)
+    rendered = render_markdown_to_text(markdown)
 
-    assert "== Matchup Summary ==" in rendered
-    assert "-- Build --" in rendered
-    assert "- Stridebreaker" in rendered
-    assert "- Plated Steelcaps" in rendered
-    assert "1. Trade after Q cooldown." in rendered
+    assert "Matchup Summary" in rendered
+    assert "Build" in rendered
+    assert "Stridebreaker" in rendered
+    assert "Plated Steelcaps" in rendered
+    assert "Trade after Q cooldown." in rendered
     assert "| Item |" not in rendered
     assert "---" not in rendered
-    assert "Item            Win Rate" in rendered
-    assert "Stridebreaker   54.8%" in rendered
-    assert "Sterak's Gage   52.1%" in rendered
+    assert "Item" in rendered
+    assert "Win Rate" in rendered
+    assert "Stridebreaker" in rendered
+    assert "54.8%" in rendered
+    assert "Sterak's Gage" in rendered
+    assert "52.1%" in rendered
 
 
 def test_chat_output_shows_structured_and_retrieval_sections_for_structured_hybrid():
@@ -286,19 +287,20 @@ def test_chat_output_shows_structured_and_retrieval_sections_for_structured_hybr
     handle_line("辛德拉怎么打安妮？", StructuredHybridTools(), output)
 
     rendered = output.getvalue()
-    assert "=== STRUCTURED DATA ===" in rendered
+    assert "STRUCTURED DATA" in rendered
+    assert "=== STRUCTURED DATA ===" not in rendered
     assert "mode: structured_hybrid" in rendered
     assert "champion: 辛德拉" in rendered
     assert "opponent: 安妮 (Annie)" in rendered
     assert "matchup #1: win_rate=48.7%, games=2400" in rendered
-    assert "=== RETRIEVAL EVIDENCE ===" in rendered
-    assert "=== TOOL CALLS ===" in rendered
+    assert "RETRIEVAL EVIDENCE" in rendered
+    assert "TOOL CALLS" in rendered
     assert "search_champion_entities" in rendered
     assert "query=皎月" in rendered
     assert "16.10:Syndra:mid:matchup:Annie | retrieval=bm25" in rendered
-    assert rendered.index("=== STRUCTURED DATA ===") < rendered.index("=== RETRIEVAL EVIDENCE ===")
-    assert rendered.index("=== RETRIEVAL EVIDENCE ===") < rendered.index("=== TOOL CALLS ===")
-    assert rendered.index("=== TOOL CALLS ===") < rendered.index("=== METADATA ===")
+    assert rendered.index("STRUCTURED DATA") < rendered.index("RETRIEVAL EVIDENCE")
+    assert rendered.index("RETRIEVAL EVIDENCE") < rendered.index("TOOL CALLS")
+    assert rendered.index("TOOL CALLS") < rendered.index("METADATA")
 
 
 def test_chat_input_streams_react_rounds_and_filters_process_messages():
@@ -311,13 +313,13 @@ def test_chat_input_streams_react_rounds_and_filters_process_messages():
     assert tools.calls == [("stream_lol_meta", ("劫怎么打皎月？",), {})]
     rendered = output.getvalue()
     assert "══ QUERY ══" not in rendered
-    assert "══ PREFETCH ══" in rendered
+    assert "PREFETCH" in rendered
     assert "mode: structured_hybrid" in rendered
-    assert "══ REACT ROUND 1 ══" in rendered
+    assert "REACT ROUND 1" in rendered
     assert "TOOL  search_champion_entities" in rendered
     assert "ARGS  query=皎月" in rendered
     assert "OUT   黛安娜(Diana)" in rendered
-    assert "══ FINAL ANSWER ══" not in rendered
+    assert "FINAL ANSWER" not in rendered
     assert "结论：劫打皎月需要谨慎处理。" in rendered
     assert "好的，数据齐全了" not in rendered
 
@@ -329,10 +331,10 @@ def test_streaming_output_starts_react_round_on_new_line_without_tui_process_fil
 
     rendered = output.getvalue()
     assert "══ QUERY ══" not in rendered
-    assert "\n══ REACT ROUND 1 ══\n" in rendered
-    assert "结论：══ REACT ROUND 1 ══" not in rendered
-    assert "══ FINAL ANSWER ══" not in rendered
-    assert "结论：\n══ REACT ROUND 1 ══" in rendered
+    assert "\nREACT ROUND 1\n" in rendered
+    assert "结论：REACT ROUND 1" not in rendered
+    assert "FINAL ANSWER" not in rendered
+    assert "结论：\nREACT ROUND 1" in rendered
     assert "劫打皎月要注意换血节奏。\n" in rendered
 
 
@@ -342,18 +344,26 @@ def test_streaming_answer_renders_markdown_when_lines_complete():
     handle_line("盖伦上单出什么", StreamingMarkdownTools(), output)
 
     rendered = output.getvalue()
-    assert "== Summary ==" in rendered
-    assert "- Stridebreaker" in rendered
+    assert "Summary" in rendered
+    assert "== Summary ==" not in rendered
+    assert "Stridebreaker" in rendered
     assert "| Item |" not in rendered
-    assert "Sterak's Gage   52.1%" in rendered
+    assert "StridebreakerItem" not in rendered
+    assert "Sterak's Gage" in rendered
+    assert "52.1%" in rendered
 
 
-def test_streaming_answer_delta_without_newline_is_not_buffered():
-    formatter = _TerminalMarkdownStreamFormatter()
+def test_streaming_answer_delta_buffers_until_markdown_boundary_or_end():
+    buffer = RichMarkdownStreamBuffer()
 
-    assert _format_stream_answer_delta("结论：", formatter) == "结论："
-    assert _format_stream_answer_delta("劫打皎月需要谨慎处理。", formatter) == "劫打皎月需要谨慎处理。"
-    assert formatter.flush() == ""
+    assert buffer.push("## 结论") == ""
+    assert buffer.push("\n\n- **劫**打皎月需要谨慎处理。") == ""
+    rendered = buffer.push("\n\n")
+
+    assert "结论" in rendered
+    assert "劫打皎月需要谨慎处理。" in rendered
+    assert "**" not in rendered
+    assert buffer.flush() == ""
 
 
 def test_handle_tool_commands_dispatch_to_lol_tools():
@@ -412,7 +422,8 @@ def test_search_output_shows_retrieval_source_and_score():
     handle_line("/search Ahri build", FakeTools(), output)
 
     rendered = output.getvalue()
-    assert "=== RETRIEVAL RESULTS ===" in rendered
+    assert "RETRIEVAL RESULTS" in rendered
+    assert "=== RETRIEVAL RESULTS ===" not in rendered
     assert "query: Ahri build" in rendered
     assert "14.10:Ahri:mid:build:0 | retrieval=bm25 | score=0.750" in rendered
     assert "Ahri mid recommended build #1: Malignance." in rendered
