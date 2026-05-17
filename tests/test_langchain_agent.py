@@ -232,6 +232,19 @@ def test_react_system_prompt_tells_model_to_omit_process_chatter(tmp_path):
     assert "不要说“好的，数据齐全了”" in prompt
 
 
+def test_react_system_prompt_guides_model_to_retry_matchup_with_reversed_arguments(tmp_path):
+    store, retriever = _store_and_retriever(tmp_path)
+    tools = create_lol_langchain_tools(store=store, retriever=retriever)
+    model = ToolCallingChatModel([AIMessage(content="结论：直接回答。")])
+
+    LangChainLolWorkflow(retriever=retriever, model=model, tools=tools).ask("锐雯打盖伦怎么样？")
+
+    prompt = model._messages[0][0].content
+    assert "get_matchup" in prompt
+    assert "反向参数" in prompt
+    assert "1 - win_rate" in prompt
+
+
 def test_langchain_workflow_falls_back_without_model(tmp_path):
     _store, retriever = _store_and_retriever(tmp_path)
     workflow = LangChainLolWorkflow(retriever=retriever, model=None)

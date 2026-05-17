@@ -148,7 +148,7 @@ def test_chinese_matchup_search_filters_opponent_id(tmp_path):
     assert "贾克斯" not in results[0]["text"]
 
 
-def test_matchup_lookup_infers_reverse_direction_without_duplicate_snapshot(tmp_path):
+def test_matchup_lookup_does_not_infer_reverse_direction_in_storage(tmp_path):
     store = SQLiteStore(tmp_path / "lol.db")
     store.initialize()
     store.upsert_entity_aliases(
@@ -169,64 +169,7 @@ def test_matchup_lookup_infers_reverse_direction_without_duplicate_snapshot(tmp_
         )
     )
 
-    result = store.get_matchup("锐雯", "盖伦", "上单")
-
-    assert result is not None
-    assert result["champion"] == "锐雯"
-    assert result["champion_id"] == "Riven"
-    assert result["opponent"] == "盖伦"
-    assert result["opponent_id"] == "Garen"
-    assert result["role"] == "top"
-    assert result["matchup"]["win_rate"] == pytest.approx(0.44)
-    assert result["matchup"]["games"] == 1200
-    assert result["matchup"]["inferred_from_reverse"] is True
-    assert result["matchup"]["source_champion_id"] == "Garen"
-
-
-def test_hybrid_matchup_analysis_uses_reverse_direction_when_direct_missing(tmp_path):
-    store = SQLiteStore(tmp_path / "lol.db")
-    index = LocalVectorIndex(tmp_path / "vectors.json")
-    store.initialize()
-    store.upsert_entity_aliases(
-        [
-            EntityAlias(entity_type="champion", alias="盖伦", canonical_id="Garen", locale="zh_CN", source="datadragon"),
-            EntityAlias(entity_type="champion", alias="锐雯", canonical_id="Riven", locale="zh_CN", source="datadragon"),
-        ]
-    )
-    store.upsert_snapshot(
-        ChampionSnapshot(
-            patch="16.10",
-            region="global",
-            tier="emerald_plus",
-            champion="Garen",
-            role="top",
-            fetched_at=datetime(2026, 5, 14, 7, 0, tzinfo=UTC),
-            stats=ChampionStats(win_rate=0.521, pick_rate=0.07, ban_rate=0.03, games=9000),
-            matchups=[Matchup(opponent="Riven", win_rate=0.56, games=1200)],
-        )
-    )
-    store.upsert_snapshot(
-        ChampionSnapshot(
-            patch="16.10",
-            region="global",
-            tier="emerald_plus",
-            champion="Riven",
-            role="top",
-            fetched_at=datetime(2026, 5, 14, 7, 0, tzinfo=UTC),
-            stats=ChampionStats(win_rate=0.498, pick_rate=0.05, ban_rate=0.02, games=7000),
-        )
-    )
-
-    result = HybridRetriever(store, index).answer_structured("锐雯上单打盖伦怎么样？")
-
-    assert result is not None
-    assert result["type"] == "matchup_analysis"
-    assert result["champion"] == "锐雯"
-    assert result["opponent"] == "盖伦"
-    assert result["matchups"][0]["matchup"]["win_rate"] == pytest.approx(0.44)
-    assert result["matchups"][0]["matchup"]["inferred_from_reverse"] is True
-    assert result["champion_snapshot"]["champion"] == "锐雯"
-    assert result["opponent_snapshot"]["champion"] == "盖伦"
+    assert store.get_matchup("锐雯", "盖伦", "上单") is None
 
 
 def test_structured_matchup_question_without_role_builds_comprehensive_context(tmp_path):
