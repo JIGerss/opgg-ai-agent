@@ -8,14 +8,36 @@ import pytest
 
 from ui.tui import (
     LolMetaTuiApp,
-    PlainStreamBuffer,
     ParsedInput,
     build_result_view,
     build_stream_detail,
-    create_answer_markdown_parser,
     handle_line,
     parse_line,
 )
+
+
+async def _wait_for_answer(app: LolMetaTuiApp, expected_answer: str, timeout: float = 5.0) -> None:
+    async def wait_loop() -> None:
+        while app.last_answer_markdown != expected_answer:
+            await asyncio.sleep(0.01)
+
+    await asyncio.wait_for(wait_loop(), timeout=timeout)
+
+
+async def _wait_for_any_answer(app: LolMetaTuiApp, timeout: float = 5.0) -> None:
+    async def wait_loop() -> None:
+        while app.last_answer_markdown is None:
+            await asyncio.sleep(0.01)
+
+    await asyncio.wait_for(wait_loop(), timeout=timeout)
+
+
+async def _wait_for_detail_title(app: LolMetaTuiApp, title: str, timeout: float = 5.0) -> None:
+    async def wait_loop() -> None:
+        while title not in [detail.title for detail in app.process_details]:
+            await asyncio.sleep(0.01)
+
+    await asyncio.wait_for(wait_loop(), timeout=timeout)
 
 
 class FakeTools:
@@ -282,6 +304,63 @@ class LongStreamingMarkdownTools(FakeTools):
         yield {"type": "answer_end"}
 
 
+class NonStreamingMarkdownTools(FakeTools):
+    def ask_lol_meta(self, question: str) -> dict:
+        self.calls.append(("ask_lol_meta", (question,), {}))
+        return {"answer": "# Summary\n\n- **Stridebreaker**\n\n| Item | Win Rate |\n| --- | ---: |\n| Sterak's Gage | 52.1% |"}
+
+
+class NonStreamingWhitespaceTools(FakeTools):
+    def ask_lol_meta(self, question: str) -> dict:
+        self.calls.append(("ask_lol_meta", (question,), {}))
+        return {"answer": "第一行\n  缩进保留\n\n尾部两个空格  "}
+
+
+class NonStreamingBadHeadingTools(FakeTools):
+    def ask_lol_meta(self, question: str) -> dict:
+        self.calls.append(("ask_lol_meta", (question,), {}))
+        return {"answer": "##标题\n\n###小标题\n\n正文"}
+
+
+class NonStreamingMalformedBoldTools(FakeTools):
+    def ask_lol_meta(self, question: str) -> dict:
+        self.calls.append(("ask_lol_meta", (question,), {}))
+        return {"answer": "当前数据：登场率* 20.0%**，胜率中等。"}
+
+
+class NonStreamingLongAnswerTools(FakeTools):
+    def ask_lol_meta(self, question: str) -> dict:
+        self.calls.append(("ask_lol_meta", (question,), {}))
+        return {"answer": "".join(f"第 {index} 行\n\n" for index in range(80))}
+
+
+class BlockingAskTools(FakeTools):
+    def __init__(self) -> None:
+        super().__init__()
+        self.release = threading.Event()
+
+    def ask_lol_meta(self, question: str) -> dict:
+        self.calls.append(("ask_lol_meta", (question,), {}))
+        self.release.wait(timeout=5)
+        return {"answer": "##完成\n\n"}
+
+
+class NonStreamingFinalOnlyTools(FakeTools):
+    def ask_lol_meta(self, question: str) -> dict:
+        self.calls.append(("ask_lol_meta", (question,), {}))
+        return {"answer": "第一行\n第二"}
+
+
+class RecordingUpdateApp(LolMetaTuiApp):
+    def __init__(self, tools: FakeTools) -> None:
+        super().__init__(tools=tools)
+        self.answer_updates: list[str] = []
+
+    async def _update_answer_widget(self, widget, markdown: str) -> None:
+        self.answer_updates.append(markdown)
+        await super()._update_answer_widget(widget, markdown)
+
+
 def test_parse_line_recognizes_chat_and_commands():
     assert parse_line("Ahri mid 胜率怎么样") == ParsedInput("chat", ["Ahri mid 胜率怎么样"])
     assert parse_line("/stats Ahri mid") == ParsedInput("stats", ["Ahri", "mid"])
@@ -372,17 +451,32 @@ def test_stream_detail_parses_json_string_tool_args():
 
 
 @pytest.mark.asyncio
-async def test_textual_app_chat_uses_stream_and_renders_markdown_answer():
-    tools = StreamingMarkdownTools()
+async def test_textual_app_starts_with_clean_shell_and_welcome_message():
+    app = LolMetaTuiApp(tools=FakeTools())
+
+    async with app.run_test() as pilot:
+        await pilot.pause()
+
+        feed = app.query_one("#feed")
+        messages = [str(widget.content) for widget in feed.query(".message")]
+        assert messages == ["Welcome to OPGG AI Agent.\nAsk a League meta question or type /help for commands."]
+        assert list(app.query("Footer")) == []
+        assert list(app.query("#status")) == []
+        assert app.ENABLE_COMMAND_PALETTE is False
+
+
+@pytest.mark.asyncio
+async def test_textual_app_chat_uses_ask_even_when_stream_available_and_renders_markdown_answer():
+    tools = NonStreamingMarkdownTools()
     app = LolMetaTuiApp(tools=tools)
 
     async with app.run_test() as pilot:
         command = app.query_one("#command-input")
         command.value = "盖伦上单出什么？"
         await pilot.press("enter")
-        await pilot.pause()
+        await _wait_for_any_answer(app)
 
-        assert tools.calls == [("stream_lol_meta", ("盖伦上单出什么？",), {})]
+        assert tools.calls == [("ask_lol_meta", ("盖伦上单出什么？",), {})]
         assert app.last_answer_markdown is not None
         assert "# Summary" in app.last_answer_markdown
         assert "Sterak's Gage" in app.last_answer_markdown
@@ -390,25 +484,24 @@ async def test_textual_app_chat_uses_stream_and_renders_markdown_answer():
 
 @pytest.mark.asyncio
 async def test_textual_app_mounts_expandable_process_details():
-    tools = StreamingTools()
+    tools = StructuredHybridTools()
     app = LolMetaTuiApp(tools=tools)
 
     async with app.run_test() as pilot:
         command = app.query_one("#command-input")
         command.value = "劫怎么打皎月？"
         await pilot.press("enter")
-        await pilot.pause()
+        await _wait_for_any_answer(app)
 
         titles = [detail.title for detail in app.process_details]
-        assert titles == ["Prefetch", "Tool: search_champion_entities(皎月)"]
-        assert app.process_details[0].payload["summary"]
-        assert app.process_details[1].payload["args"] == {"query": "皎月"}
-        assert app.process_details[1].payload["output"]["candidates"][0]["champion_id"] == "Diana"
+        assert titles == ["Structured Data", "Retrieval Evidence", "Tool Calls", "Metadata"]
+        assert app.process_details[2].payload["calls"][0]["args"] == {"query": "皎月"}
+        assert app.process_details[2].payload["calls"][0]["output"]["candidates"][0]["champion_id"] == "Diana"
 
 
 @pytest.mark.asyncio
-async def test_textual_streaming_input_returns_while_output_is_still_running():
-    tools = BlockingStreamingTools()
+async def test_textual_non_streaming_input_returns_while_answer_is_running_in_worker():
+    tools = BlockingAskTools()
     app = LolMetaTuiApp(tools=tools)
 
     async with app.run_test() as pilot:
@@ -416,16 +509,16 @@ async def test_textual_streaming_input_returns_while_output_is_still_running():
         command.value = "慢问题"
         await asyncio.wait_for(pilot.press("enter"), timeout=0.5)
 
-        assert tools.calls == [("stream_lol_meta", ("慢问题",), {})]
+        assert tools.calls == [("ask_lol_meta", ("慢问题",), {})]
         tools.release.set()
-        await pilot.pause()
+        await _wait_for_any_answer(app)
 
         assert "完成" in app.last_answer_markdown
 
 
 @pytest.mark.asyncio
-async def test_textual_app_merges_tool_call_and_result_into_one_detail():
-    tools = StreamingTools()
+async def test_textual_app_shows_non_streaming_tool_call_details():
+    tools = StructuredHybridTools()
     app = LolMetaTuiApp(tools=tools)
 
     async with app.run_test() as pilot:
@@ -435,15 +528,14 @@ async def test_textual_app_merges_tool_call_and_result_into_one_detail():
         await pilot.pause()
 
         titles = [detail.title for detail in app.process_details]
-        assert titles == ["Prefetch", "Tool: search_champion_entities(皎月)"]
-        tool_detail = app.process_details[1]
-        assert tool_detail.payload["args"] == {"query": "皎月"}
-        assert tool_detail.payload["output"]["candidates"][0]["champion_id"] == "Diana"
-        assert tool_detail.summary == ""
+        assert "Tool Calls" in titles
+        tool_detail = next(detail for detail in app.process_details if detail.title == "Tool Calls")
+        assert tool_detail.payload["calls"][0]["args"] == {"query": "皎月"}
+        assert tool_detail.payload["calls"][0]["output"]["candidates"][0]["champion_id"] == "Diana"
 
 
 @pytest.mark.asyncio
-async def test_textual_app_skips_empty_tool_events():
+async def test_textual_app_does_not_consume_stream_tool_events():
     app = LolMetaTuiApp(tools=EmptyToolEventTools())
 
     async with app.run_test() as pilot:
@@ -452,13 +544,13 @@ async def test_textual_app_skips_empty_tool_events():
         await pilot.press("enter")
         await pilot.pause()
 
-        assert app.process_details == []
+        assert app.process_details
         titles = [child.title for child in app.query_one("#feed").children if type(child).__name__ == "Collapsible"]
         assert not any(title.startswith("Tool:") for title in titles)
 
 
 @pytest.mark.asyncio
-async def test_textual_tool_args_can_come_from_result_event():
+async def test_textual_chat_does_not_use_result_event_stream_args():
     app = LolMetaTuiApp(tools=ResultArgsToolTools())
 
     async with app.run_test() as pilot:
@@ -467,14 +559,12 @@ async def test_textual_tool_args_can_come_from_result_event():
         await pilot.press("enter")
         await pilot.pause()
 
-        tool_detail = app.process_details[0]
-        assert tool_detail.payload["args"] == {"champion": "Zed", "opponent": "Diana", "role": "mid"}
-        assert tool_detail.title == "Tool: get_matchup(Zed, Diana, mid)"
-        assert tool_detail.summary == ""
+        assert app.last_answer_markdown == "Ahri mid has a 51.8% win rate."
+        assert all(not detail.title.startswith("Tool:") for detail in app.process_details)
 
 
 @pytest.mark.asyncio
-async def test_textual_tool_args_can_come_from_query_field_and_title_uses_signature():
+async def test_textual_chat_does_not_use_query_field_stream_args():
     app = LolMetaTuiApp(tools=QueryArgsToolTools())
 
     async with app.run_test() as pilot:
@@ -483,18 +573,15 @@ async def test_textual_tool_args_can_come_from_query_field_and_title_uses_signat
         await pilot.press("enter")
         await pilot.pause()
 
-        tool_detail = app.process_details[0]
-        assert tool_detail.title == "Tool: get_champion_stats(亚索)"
-        assert tool_detail.summary == ""
-        assert tool_detail.payload["args"] == {"champion": "亚索"}
+        assert app.last_answer_markdown == "Ahri mid has a 51.8% win rate."
         titles = [child.title for child in app.query_one("#feed").children if type(child).__name__ == "Collapsible"]
-        assert titles == ["Tool: get_champion_stats(亚索)"]
+        assert all(not title.startswith("Tool:") for title in titles)
         assert not any("tool=" in title or "output=" in title for title in titles)
 
 
 @pytest.mark.asyncio
-async def test_textual_stream_preserves_answer_whitespace():
-    app = LolMetaTuiApp(tools=WhitespaceStreamingTools())
+async def test_textual_non_streaming_preserves_answer_whitespace():
+    app = LolMetaTuiApp(tools=NonStreamingWhitespaceTools())
 
     async with app.run_test() as pilot:
         command = app.query_one("#command-input")
@@ -506,38 +593,64 @@ async def test_textual_stream_preserves_answer_whitespace():
 
 
 @pytest.mark.asyncio
-async def test_textual_stream_stays_at_bottom_when_already_at_bottom():
-    app = LolMetaTuiApp(tools=LongStreamingMarkdownTools())
+async def test_textual_non_streaming_renders_long_answer():
+    app = LolMetaTuiApp(tools=NonStreamingLongAnswerTools())
 
     async with app.run_test(size=(80, 12)) as pilot:
         command = app.query_one("#command-input")
         command.value = "长输出"
         await pilot.press("enter")
-        await pilot.pause()
+        expected_answer = "".join(f"第 {index} 行\n\n" for index in range(80))
+        await _wait_for_answer(app, expected_answer)
 
-        feed = app.query_one("#feed")
-        assert feed.is_vertical_scroll_end
+        assert app.last_answer_markdown == expected_answer
+        assert app.query_one("Markdown") is not None
 
 
 @pytest.mark.asyncio
-async def test_textual_app_normalizes_markdown_heading_spacing():
-    app = LolMetaTuiApp(tools=BadHeadingMarkdownTools())
+async def test_textual_chat_renders_markdown_once_after_non_streaming_answer_returns():
+    app = RecordingUpdateApp(tools=NonStreamingFinalOnlyTools())
+
+    async with app.run_test() as pilot:
+        command = app.query_one("#command-input")
+        command.value = "非流式刷新"
+        await pilot.press("enter")
+        await _wait_for_answer(app, "第一行\n第二")
+
+        assert app.answer_updates == ["第一行\n第二"]
+
+
+@pytest.mark.asyncio
+async def test_textual_app_does_not_rewrite_malformed_bold_text_into_list_item():
+    app = RecordingUpdateApp(tools=NonStreamingMalformedBoldTools())
+    raw_answer = "当前数据：登场率* 20.0%**，胜率中等。"
+
+    async with app.run_test() as pilot:
+        command = app.query_one("#command-input")
+        command.value = "伊泽瑞尔登场率"
+        await pilot.press("enter")
+        await _wait_for_answer(app, raw_answer)
+
+        assert app.answer_updates == [raw_answer]
+
+
+@pytest.mark.asyncio
+async def test_textual_app_preserves_heading_markdown_without_custom_normalization():
+    app = LolMetaTuiApp(tools=NonStreamingBadHeadingTools())
+    raw_answer = "##标题\n\n###小标题\n\n正文"
 
     async with app.run_test() as pilot:
         command = app.query_one("#command-input")
         command.value = "标题测试"
         await pilot.press("enter")
-        await pilot.pause()
+        await _wait_for_answer(app, raw_answer)
 
-        assert "## 标题" in app.last_answer_markdown
-        assert "### 小标题" in app.last_answer_markdown
-        assert "##标题" not in app.last_answer_markdown
-        assert "###小标题" not in app.last_answer_markdown
+        assert app.last_answer_markdown == raw_answer
 
 
 @pytest.mark.asyncio
 async def test_textual_app_keeps_late_tool_details_above_answer():
-    app = LolMetaTuiApp(tools=StreamingToolAfterOpenLineTools())
+    app = LolMetaTuiApp(tools=StructuredHybridTools())
 
     async with app.run_test() as pilot:
         command = app.query_one("#command-input")
@@ -546,12 +659,20 @@ async def test_textual_app_keeps_late_tool_details_above_answer():
         await pilot.pause()
 
         ordered_types = [type(child).__name__ for child in app.query_one("#feed").children]
-        assert ordered_types == ["Static", "Collapsible", "Collapsible", "Markdown"]
+        assert ordered_types == [
+            "Static",
+            "Static",
+            "Collapsible",
+            "Collapsible",
+            "Collapsible",
+            "Collapsible",
+            "Markdown",
+        ]
 
 
 @pytest.mark.asyncio
 async def test_textual_tool_call_collapsed_title_shows_key_args():
-    app = LolMetaTuiApp(tools=StreamingTools())
+    app = LolMetaTuiApp(tools=StructuredHybridTools())
 
     async with app.run_test() as pilot:
         command = app.query_one("#command-input")
@@ -560,7 +681,8 @@ async def test_textual_tool_call_collapsed_title_shows_key_args():
         await pilot.pause()
 
         titles = [child.title for child in app.query_one("#feed").children if type(child).__name__ == "Collapsible"]
-        assert any(title == "Tool: search_champion_entities(皎月)" for title in titles)
+        assert any(title.startswith("Tool Calls:") for title in titles)
+        assert not any(title.startswith("Tool:") for title in titles)
         assert all("round=" not in title for title in titles)
         assert all("tool=" not in title and "output=" not in title for title in titles)
 
@@ -657,45 +779,36 @@ def test_chat_output_shows_structured_and_retrieval_sections_for_structured_hybr
     assert rendered.index("TOOL CALLS") < rendered.index("METADATA")
 
 
-def test_chat_input_streams_react_rounds_and_filters_process_messages():
+def test_chat_input_uses_non_streaming_ask_even_when_stream_exists():
     tools = StreamingTools()
     output = io.StringIO()
 
     keep_running = handle_line("劫怎么打皎月？", tools, output)
 
     assert keep_running is True
-    assert tools.calls == [("stream_lol_meta", ("劫怎么打皎月？",), {})]
+    assert tools.calls == [("ask_lol_meta", ("劫怎么打皎月？",), {})]
     rendered = output.getvalue()
-    assert "══ QUERY ══" not in rendered
-    assert "PREFETCH" in rendered
-    assert "mode: structured_hybrid" in rendered
-    assert "REACT ROUND 1" in rendered
-    assert "TOOL  search_champion_entities" in rendered
-    assert "ARGS  query=皎月" in rendered
-    assert "OUT   黛安娜(Diana)" in rendered
-    assert "FINAL ANSWER" not in rendered
-    assert "结论：劫打皎月需要谨慎处理。" in rendered
-    assert "好的，数据齐全了" not in rendered
+    assert "REACT ROUND" not in rendered
+    assert "PREFETCH" not in rendered
+    assert "ANSWER" in rendered
+    assert "Ahri mid has a 51.8% win rate." in rendered
 
 
-def test_streaming_output_starts_react_round_on_new_line_without_tui_process_filtering():
+def test_chat_input_does_not_consume_late_stream_tool_events():
     output = io.StringIO()
 
     handle_line("劫怎么打皎月？", StreamingToolAfterOpenLineTools(), output)
 
     rendered = output.getvalue()
-    assert "══ QUERY ══" not in rendered
-    assert "\nREACT ROUND 1\n" in rendered
-    assert "结论：REACT ROUND 1" not in rendered
-    assert "FINAL ANSWER" not in rendered
-    assert "结论：\n\nREACT ROUND 1" in rendered
-    assert "劫打皎月要注意换血节奏。\n" in rendered
+    assert "REACT ROUND" not in rendered
+    assert "TOOL  search_champion_entities" not in rendered
+    assert "Ahri mid has a 51.8% win rate." in rendered
 
 
-def test_streaming_answer_renders_markdown_when_lines_complete():
+def test_chat_input_non_streaming_answer_renders_markdown_when_lines_complete():
     output = io.StringIO()
 
-    handle_line("盖伦上单出什么", StreamingMarkdownTools(), output)
+    handle_line("盖伦上单出什么", NonStreamingMarkdownTools(), output)
 
     rendered = output.getvalue()
     assert "Summary" in rendered
@@ -706,51 +819,6 @@ def test_streaming_answer_renders_markdown_when_lines_complete():
     assert "StridebreakerItem" not in rendered
     assert "Sterak's Gage" in rendered
     assert "52.1%" in rendered
-
-
-def test_answer_markdown_parser_treats_soft_line_breaks_as_visible_breaks():
-    parser = create_answer_markdown_parser()
-
-    tokens = parser.parse("first line\nsecond line\n\n| Item | Win Rate |\n| --- | ---: |\n| Boots | 51% |")
-    inline_tokens = [token for token in tokens if token.type == "inline"]
-
-    assert any(child.type == "hardbreak" for token in inline_tokens for child in (token.children or []))
-    assert any(token.type == "table_open" for token in tokens)
-
-
-def test_streaming_answer_delta_buffers_until_markdown_boundary_or_end():
-    buffer = PlainStreamBuffer()
-
-    assert buffer.push("## 结论") == ""
-    assert buffer.push("\n\n- **劫**打皎月需要谨慎处理。") == ""
-    rendered = buffer.push("\n\n")
-
-    assert "结论" in rendered
-    assert "**劫**打皎月需要谨慎处理。" in rendered
-    assert buffer.flush() == ""
-
-
-def test_streaming_markdown_blocks_keep_blank_line_between_flushes():
-    buffer = PlainStreamBuffer()
-
-    first = buffer.push("## 标题\n\n")
-    second = buffer.push("- **核心**：挺进破坏者\n\n")
-    third = buffer.push("| 装备 | 作用 |\n| --- | --- |\n| 挺进破坏者 | 留人 |\n")
-    third += buffer.flush()
-    rendered = first + second + third
-
-    assert "标题\n\n" in rendered
-    assert "挺进破坏者\n\n" in rendered
-    assert "装备" in rendered
-    assert "作用" in rendered
-
-
-def test_plain_stream_buffer_preserves_trailing_spaces_inside_markdown_blocks():
-    buffer = PlainStreamBuffer()
-
-    rendered = buffer.push("第一行  \n\n")
-
-    assert rendered == "第一行  \n\n"
 
 
 def test_handle_tool_commands_dispatch_to_lol_tools():

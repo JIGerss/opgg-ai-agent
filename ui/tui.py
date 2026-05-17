@@ -9,17 +9,13 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, TextIO
 
-from markdown_it import MarkdownIt
 from textual.app import App, ComposeResult
 from textual.containers import Horizontal, VerticalScroll
-from textual.widgets import Collapsible, Footer, Header, Input, Markdown, Static
+from textual.widgets import Collapsible, Header, Input, Markdown, Static
 
 from config import Settings
 from ingestion.models import normalize_role
 from mcp_server.tools import LolTools
-
-
-_STREAM_DONE = object()
 
 
 HELP_TEXT = """Commands:
@@ -35,6 +31,8 @@ HELP_TEXT = """Commands:
   /help                                   Show this help
   /exit                                   Quit
 """
+
+WELCOME_TEXT = "Welcome to OPGG AI Agent.\nAsk a League meta question or type /help for commands."
 
 
 @dataclass(frozen=True)
@@ -64,17 +62,11 @@ class LolMetaTuiApp(App):
     TITLE = "OPGG AI Agent"
     SUB_TITLE = "Local League meta assistant"
     BINDINGS = [("ctrl+c", "quit", "Quit")]
+    ENABLE_COMMAND_PALETTE = False
     CSS = """
     Screen {
         layout: vertical;
         background: $surface;
-    }
-
-    #status {
-        height: auto;
-        padding: 0 1;
-        color: $text-muted;
-        background: $panel;
     }
 
     #feed {
@@ -102,6 +94,10 @@ class LolMetaTuiApp(App):
         text-style: bold;
     }
 
+    .welcome-message {
+        color: $text-muted;
+    }
+
     .detail-summary {
         color: $text-muted;
     }
@@ -126,7 +122,6 @@ class LolMetaTuiApp(App):
     def __init__(self, tools: LolTools | None = None) -> None:
         super().__init__()
         self.tools = tools or LolTools()
-        self.settings = getattr(self.tools, "settings", Settings())
         self.process_details: list[DetailView] = []
         self.last_answer_markdown: str | None = None
         self._current_answer_widget: Markdown | None = None
@@ -135,11 +130,10 @@ class LolMetaTuiApp(App):
 
     def compose(self) -> ComposeResult:
         yield Header(show_clock=True)
-        yield Static(_startup_status_text(self.settings), id="status")
-        yield VerticalScroll(id="feed")
+        with VerticalScroll(id="feed"):
+            yield Static(WELCOME_TEXT, classes="message welcome-message", markup=False)
         with Horizontal(id="command-row"):
             yield Input(placeholder="Ask a question or type /help", id="command-input")
-        yield Footer()
 
     def on_mount(self) -> None:
         self.query_one("#command-input", Input).focus()
@@ -222,43 +216,15 @@ class LolMetaTuiApp(App):
         await self._add_system_message(f"Unknown command: /{command}\n{HELP_TEXT.rstrip()}")
 
     async def _run_chat(self, question: str) -> None:
-        if hasattr(self.tools, "stream_lol_meta"):
-            answer = ""
-            answer_widget: Markdown | None = None
-            async for event in _iterate_stream_events(self.tools.stream_lol_meta(question)):
-                detail = self._build_or_store_stream_detail(event)
-                if detail is not None:
-                    await self._add_detail(detail)
-                    continue
-                event_type = event.get("type")
-                if event_type == "answer_start":
-                    answer_widget = await self._add_answer_widget()
-                    continue
-                if event_type == "answer_delta":
-                    answer += str(event.get("content", ""))
-                    markdown = normalize_answer_markdown(answer)
-                    if answer_widget is None:
-                        answer_widget = await self._add_answer_widget()
-                    await self._update_answer_widget(answer_widget, markdown)
-                    self.last_answer_markdown = markdown
-                    continue
-                if event_type == "answer_end":
-                    for pending_detail in self._flush_pending_tool_details():
-                        await self._add_detail(pending_detail)
-                    markdown = normalize_answer_markdown(answer)
-                    if answer_widget is not None:
-                        await self._update_answer_widget(answer_widget, markdown)
-                    self.last_answer_markdown = markdown
-            return
-
-        await self._show_chat_result(self.tools.ask_lol_meta(question))
+        result = await asyncio.to_thread(self.tools.ask_lol_meta, question)
+        await self._show_chat_result(result)
 
     async def _show_chat_result(self, result: dict[str, Any]) -> None:
         view = build_result_view(result)
         for detail in view.details:
             await self._add_detail(detail)
         answer_widget = await self._add_answer_widget()
-        markdown = normalize_answer_markdown(view.answer_markdown)
+        markdown = view.answer_markdown
         await self._update_answer_widget(answer_widget, markdown)
         self.last_answer_markdown = markdown
         if view.error:
@@ -328,7 +294,7 @@ class LolMetaTuiApp(App):
     async def _add_answer_widget(self) -> Markdown:
         feed = self.query_one("#feed", VerticalScroll)
         autoscroll = _should_autoscroll(feed)
-        widget = Markdown("", classes="answer", parser_factory=create_answer_markdown_parser)
+        widget = Markdown("", classes="answer")
         await feed.mount(widget)
         self._current_answer_widget = widget
         self._follow_output_to_bottom = autoscroll
@@ -387,10 +353,7 @@ def handle_line(line: str, tools: LolTools, output: TextIO = sys.stdout) -> bool
         output.write(HELP_TEXT)
         return True
     if command == "chat":
-        if hasattr(tools, "stream_lol_meta"):
-            _print_stream(tools.stream_lol_meta(args[0]), args[0], output)
-        else:
-            _print_result(tools.ask_lol_meta(args[0]), output)
+        _print_result(tools.ask_lol_meta(args[0]), output)
         return True
     if command == "refresh":
         source, mode, limit = _parse_refresh_args(args)
@@ -593,43 +556,6 @@ def build_tool_interaction_detail(
     return DetailView(kind="tool", title=_format_tool_detail_title(str(name), args), summary="", payload=payload)
 
 
-def normalize_answer_markdown(markdown: str) -> str:
-    normalized_lines = []
-    in_fence = False
-    for line in markdown.splitlines(keepends=True):
-        stripped = line.lstrip()
-        if stripped.startswith(("```", "~~~")):
-            in_fence = not in_fence
-            normalized_lines.append(line)
-            continue
-        if in_fence:
-            normalized_lines.append(line)
-            continue
-        normalized_lines.append(re.sub(r"^(#{1,6})([^\s#])", r"\1 \2", line))
-    return "".join(normalized_lines)
-
-
-def create_answer_markdown_parser() -> MarkdownIt:
-    parser = MarkdownIt("gfm-like", {"breaks": True})
-
-    def softbreaks_to_hardbreaks(state: Any) -> None:
-        for token in state.tokens:
-            for child in token.children or []:
-                if child.type == "softbreak":
-                    child.type = "hardbreak"
-
-    parser.core.ruler.after("inline", "softbreaks_to_hardbreaks", softbreaks_to_hardbreaks)
-    return parser
-
-
-async def _iterate_stream_events(events):
-    while True:
-        event = await asyncio.to_thread(next, events, _STREAM_DONE)
-        if event is _STREAM_DONE:
-            break
-        yield event
-
-
 def _tool_event_key(event: dict[str, Any]) -> str:
     event_id = event.get("id")
     if event_id:
@@ -722,11 +648,6 @@ def _print_startup(settings: Settings, output: TextIO) -> None:
     output.write(f"openai-compatible-generation={generation}\n")
 
 
-def _startup_status_text(settings: Settings) -> str:
-    generation = "generation=enabled" if settings.openai_api_key and settings.openai_model else "generation=disabled"
-    return f"data={Path(settings.sqlite_path)} | {generation}"
-
-
 def _print_result(result: dict[str, Any], output: TextIO) -> None:
     if "chunks" in result and "query" in result:
         _print_search_result(result, output)
@@ -791,107 +712,10 @@ def _print_section(title: str, output: TextIO) -> None:
     output.write(f"{title}\n")
 
 
-def _print_stream(events, question: str, output: TextIO) -> None:
-    current_round = None
-    answer_started = False
-    line_open = False
-    answer_formatter = PlainStreamBuffer()
-
-    def write_answer_content(content: str) -> None:
-        nonlocal answer_started, line_open
-        if not content:
-            return
-        if not answer_started:
-            if line_open:
-                output.write("\n")
-            answer_started = True
-        output.write(content)
-        line_open = not content.endswith("\n")
-        output.flush()
-
-    def flush_answer_pending() -> None:
-        write_answer_content(answer_formatter.flush())
-
-    for event in events:
-        event_type = event.get("type")
-        if event_type == "prefetch":
-            flush_answer_pending()
-            if line_open:
-                output.write("\n")
-                line_open = False
-            _print_section("PREFETCH", output)
-            output.write(f"mode: {event.get('mode', 'unknown')}\n")
-            summary = event.get("summary")
-            if summary:
-                output.write(f"{str(summary).rstrip()}\n")
-            continue
-        if event_type in {"tool_call", "tool_result"}:
-            flush_answer_pending()
-            if line_open:
-                output.write("\n")
-                line_open = False
-            round_number = event.get("round") or 0
-            if round_number != current_round:
-                current_round = round_number
-                _print_section(f"REACT ROUND {round_number}", output)
-            if event_type == "tool_call":
-                output.write(f"TOOL  {event.get('name', 'unknown')}\n")
-                args = _normalize_tool_args(event.get("args"))
-                if args:
-                    output.write(f"ARGS  {_format_key_values(args)}\n")
-            else:
-                output.write(f"OUT   {_summarize_stream_output(event.get('output'))}\n")
-            output.flush()
-            continue
-        if event_type == "answer_start":
-            if line_open:
-                output.write("\n")
-            answer_started = True
-            line_open = False
-            output.flush()
-            continue
-        if event_type == "answer_delta":
-            content = _format_stream_answer_delta(str(event.get("content", "")), answer_formatter)
-            write_answer_content(content)
-            continue
-        if event_type == "answer_end":
-            flush_answer_pending()
-            if line_open:
-                output.write("\n")
-                line_open = False
-            output.flush()
-
-
 def _summarize_stream_output(output_payload: Any) -> str:
     if isinstance(output_payload, dict):
         return _summarize_tool_output(output_payload)
     return "" if output_payload is None else str(output_payload)
-
-
-def _format_stream_answer_delta(text: str, formatter: "PlainStreamBuffer | None" = None) -> str:
-    if formatter is None:
-        formatter = PlainStreamBuffer()
-    return formatter.push(text)
-
-
-class PlainStreamBuffer:
-    def __init__(self) -> None:
-        self._buffer = ""
-
-    def push(self, text: str) -> str:
-        self._buffer += text
-        if self._buffer.replace("\r\n", "\n").replace("\r", "\n").endswith("\n\n"):
-            return self.flush()
-        return ""
-
-    def flush(self) -> str:
-        if not self._buffer:
-            return ""
-        rendered = self._buffer
-        if not rendered.replace("\r\n", "\n").replace("\r", "\n").endswith("\n\n"):
-            rendered += "\n\n"
-        self._buffer = ""
-        return rendered
 
 
 def _print_metadata(result: dict[str, Any], output: TextIO) -> None:
@@ -1023,6 +847,7 @@ def _scroll_end_if(feed: VerticalScroll, should_scroll: bool) -> None:
     if should_scroll:
         feed.scroll_end(animate=False, immediate=True)
         feed.app.call_after_refresh(feed.scroll_end, animate=False, immediate=True)
+        feed.app.call_later(feed.scroll_end, animate=False, immediate=True)
 
 
 def _normalize_tool_call_record(call: dict[str, Any]) -> dict[str, Any]:

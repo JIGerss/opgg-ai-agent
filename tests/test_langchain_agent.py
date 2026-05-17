@@ -106,6 +106,19 @@ def test_build_langchain_chat_model_disables_deepseek_v4_thinking_for_tool_calls
     assert str(model.client._client.base_url).rstrip("/") == "https://api.deepseek.com"
 
 
+def test_build_langchain_chat_model_explicitly_disables_streaming_requests():
+    settings = Settings(
+        openai_api_key="chat-key",
+        openai_base_url="https://api.openai.com/v1",
+        openai_model="local-meta-model",
+    )
+
+    model = build_langchain_chat_model(settings)
+
+    assert model.streaming is False
+    assert model.model_kwargs["stream"] is False
+
+
 def test_create_lol_langchain_tools_exposes_agent_tool_contract(tmp_path):
     store, retriever = _store_and_retriever(tmp_path)
     tools = create_lol_langchain_tools(store=store, retriever=retriever, rebuild_vector_index=lambda: {"indexed_chunks": 0})

@@ -39,27 +39,7 @@ class LangChainLolWorkflow:
 
     def ask(self, question: str) -> dict[str, Any]:
         state = self.graph.invoke({"question": question})
-        return {
-            "answer": state["answer"],
-            "data": state["context"],
-            "patch": state.get("patch"),
-            "source": state.get("source"),
-            "freshness": state.get("freshness"),
-            "generation": {
-                "used": bool(state.get("generation_used")),
-                "provider": state.get("generation_provider", "langchain"),
-            },
-            "rag": {"mode": state.get("rag_mode", "unknown"), "context": state["context"]},
-            "tools": {"calls": state.get("tool_calls", [])},
-            "llm": {
-                "input": state.get("llm_input"),
-                "output": {
-                    "used": bool(state.get("generation_used")),
-                    "provider": state.get("generation_provider", "langchain"),
-                    "answer": state["answer"],
-                },
-            },
-        }
+        return _build_answer_payload(state)
 
     def stream(self, question: str):
         pre_state = self.graph.invoke({"question": question}, interrupt_before=["generate"])
@@ -196,7 +176,11 @@ class LangChainLolWorkflow:
                 "tool_calls": [],
             }
 
-    def _generate_with_react(self, state: WorkflowState, llm_input: dict[str, Any]) -> WorkflowState:
+    def _generate_with_react(
+        self,
+        state: WorkflowState,
+        llm_input: dict[str, Any],
+    ) -> WorkflowState:
         assert self.react_agent is not None
         result = self.react_agent.invoke(
             {
@@ -224,6 +208,30 @@ class LangChainLolWorkflow:
             "tool_calls": _extract_tool_calls(messages),
             "rag_mode": f"{rag_mode}_react" if not rag_mode.endswith("_react") else rag_mode,
         }
+
+
+def _build_answer_payload(state: WorkflowState) -> dict[str, Any]:
+    return {
+        "answer": state["answer"],
+        "data": state["context"],
+        "patch": state.get("patch"),
+        "source": state.get("source"),
+        "freshness": state.get("freshness"),
+        "generation": {
+            "used": bool(state.get("generation_used")),
+            "provider": state.get("generation_provider", "langchain"),
+        },
+        "rag": {"mode": state.get("rag_mode", "unknown"), "context": state["context"]},
+        "tools": {"calls": state.get("tool_calls", [])},
+        "llm": {
+            "input": state.get("llm_input"),
+            "output": {
+                "used": bool(state.get("generation_used")),
+                "provider": state.get("generation_provider", "langchain"),
+                "answer": state["answer"],
+            },
+        },
+    }
 
 
 _SYSTEM_PROMPT = (
