@@ -367,7 +367,7 @@ def _summarize_stream_output(output_payload: Any) -> str:
 def _format_stream_answer_delta(text: str, formatter: "_TerminalMarkdownStreamFormatter | None" = None) -> str:
     if formatter is None:
         formatter = _TerminalMarkdownStreamFormatter()
-    return formatter.push(text)
+    return formatter.push_stream(text)
 
 
 def _print_metadata(result: dict[str, Any], output: TextIO) -> None:
@@ -528,6 +528,14 @@ class _TerminalMarkdownStreamFormatter:
             line, self._line_buffer = self._line_buffer.split("\n", 1)
             rendered.append(self._format_complete_line(line))
         return "".join(rendered)
+
+    def push_stream(self, text: str) -> str:
+        if not text:
+            return ""
+        normalized = text.replace("\r\n", "\n").replace("\r", "\n")
+        if "\n" not in normalized:
+            return _strip_inline_markdown(normalized)
+        return self.push(normalized)
 
     def flush(self) -> str:
         rendered = []

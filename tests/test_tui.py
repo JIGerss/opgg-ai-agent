@@ -2,7 +2,14 @@ from __future__ import annotations
 
 import io
 
-from ui.tui import ParsedInput, handle_line, parse_line, _format_markdown_for_terminal
+from ui.tui import (
+    ParsedInput,
+    handle_line,
+    parse_line,
+    _TerminalMarkdownStreamFormatter,
+    _format_markdown_for_terminal,
+    _format_stream_answer_delta,
+)
 
 
 class FakeTools:
@@ -339,6 +346,14 @@ def test_streaming_answer_renders_markdown_when_lines_complete():
     assert "- Stridebreaker" in rendered
     assert "| Item |" not in rendered
     assert "Sterak's Gage   52.1%" in rendered
+
+
+def test_streaming_answer_delta_without_newline_is_not_buffered():
+    formatter = _TerminalMarkdownStreamFormatter()
+
+    assert _format_stream_answer_delta("结论：", formatter) == "结论："
+    assert _format_stream_answer_delta("劫打皎月需要谨慎处理。", formatter) == "劫打皎月需要谨慎处理。"
+    assert formatter.flush() == ""
 
 
 def test_handle_tool_commands_dispatch_to_lol_tools():
