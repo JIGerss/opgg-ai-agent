@@ -25,7 +25,6 @@ HELP_TEXT = """Commands:
   /refresh-status                         Show recent OP.GG refresh successes/failures
   /rebuild-index                          Rebuild Chroma vectors from local chunks
   /stats <champion> [role] [patch]        Show champion stats
-  /build <champion> <role> [patch]        Show build, runes, and skills
   /matchup <champion> <opponent> <role> [patch]
   /search <query>                         Search local knowledge chunks
   /help                                   Show this help
@@ -189,14 +188,6 @@ class LolMetaTuiApp(App):
                 return
             champion, role, patch = parsed_args
             await self._show_non_chat_result(self.tools.get_champion_stats(champion, role=role, patch=patch))
-            return
-        if command == "build":
-            parsed_args = _parse_build_args(args)
-            if parsed_args is None:
-                await self._add_system_message("Usage: /build <champion> <role> [patch]")
-                return
-            champion, role, patch = parsed_args
-            await self._show_non_chat_result(self.tools.get_build_recommendation(champion, role, patch=patch))
             return
         if command == "matchup":
             parsed_args = _parse_matchup_args(args)
@@ -372,14 +363,6 @@ def handle_line(line: str, tools: LolTools, output: TextIO = sys.stdout) -> bool
             return True
         champion, role, patch = parsed_args
         _print_result(tools.get_champion_stats(champion, role=role, patch=patch), output)
-        return True
-    if command == "build":
-        parsed_args = _parse_build_args(args)
-        if parsed_args is None:
-            output.write("Usage: /build <champion> <role> [patch]\n")
-            return True
-        champion, role, patch = parsed_args
-        _print_result(tools.get_build_recommendation(champion, role, patch=patch), output)
         return True
     if command == "matchup":
         parsed_args = _parse_matchup_args(args)
@@ -574,17 +557,6 @@ def _parse_stats_args(args: list[str]) -> tuple[str, str | None, str | None] | N
     if not remaining:
         return None
     return " ".join(remaining), role, patch
-
-
-def _parse_build_args(args: list[str]) -> tuple[str, str, str | None] | None:
-    remaining, patch = _pop_patch(args)
-    if len(remaining) < 2 or not _is_role(remaining[-1]):
-        return None
-    role = _normalize_role_token(remaining[-1])
-    champion_parts = remaining[:-1]
-    if not champion_parts:
-        return None
-    return " ".join(champion_parts), role, patch
 
 
 def _parse_matchup_args(args: list[str]) -> tuple[str, str, str, str | None] | None:

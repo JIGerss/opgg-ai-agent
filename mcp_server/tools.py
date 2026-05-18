@@ -73,19 +73,6 @@ class LolTools:
             "stats": snapshot["stats"],
         }
 
-    def get_build_recommendation(self, champion: str, role: str, patch: str | None = None) -> dict[str, Any]:
-        snapshot = self.store.latest_snapshot(champion=champion, role=role, patch=patch)
-        if not snapshot:
-            return _not_found("build_recommendation", champion=champion, role=role, patch=patch)
-        return {
-            "champion": snapshot["champion"],
-            "role": snapshot["role"],
-            **snapshot_metadata(snapshot),
-            "builds": snapshot["builds"],
-            "runes": snapshot["runes"],
-            "skills": snapshot["skills"],
-        }
-
     def get_matchup(self, champion: str, opponent: str, role: str, patch: str | None = None) -> dict[str, Any]:
         matchup = self.store.get_matchup(champion=champion, opponent=opponent, role=role, patch=patch)
         if not matchup:

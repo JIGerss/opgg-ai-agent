@@ -125,7 +125,6 @@ def test_create_lol_langchain_tools_exposes_agent_tool_contract(tmp_path):
 
     assert [tool.name for tool in tools] == [
         "get_champion_stats",
-        "get_build_recommendation",
         "get_matchup",
         "find_matchups",
         "search_champion_entities",

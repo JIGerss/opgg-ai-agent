@@ -42,12 +42,6 @@ def get_champion_stats(champion: str, role: str | None = None, patch: str | None
 
 
 @mcp.tool()
-def get_build_recommendation(champion: str, role: str, patch: str | None = None) -> dict[str, Any]:
-    """Return build, rune, and skill recommendations for a champion and role."""
-    return get_tools().get_build_recommendation(champion, role=role, patch=patch)
-
-
-@mcp.tool()
 def get_matchup(champion: str, opponent: str, role: str, patch: str | None = None) -> dict[str, Any]:
     """Return local matchup stats for a champion versus an opponent in a role."""
     return get_tools().get_matchup(champion, opponent=opponent, role=role, patch=patch)

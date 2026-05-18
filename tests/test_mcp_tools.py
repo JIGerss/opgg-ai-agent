@@ -50,6 +50,14 @@ def test_lol_tools_uses_langchain_workflow_for_meta_questions(tmp_path):
     assert isinstance(tools.answerer, LangChainLolWorkflow)
 
 
+def test_lol_tools_does_not_expose_duplicate_build_recommendation_tool(tmp_path):
+    store = SQLiteStore(tmp_path / "lol.db")
+    index = LocalVectorIndex(tmp_path / "vectors.json")
+    tools = LolTools(store=store, vector_index=index, settings=Settings())
+
+    assert not hasattr(tools, "get_build_recommendation")
+
+
 def test_mcp_tool_rebuild_vector_index_indexes_sqlite_chunks(tmp_path):
     store = SQLiteStore(tmp_path / "lol.db")
     index = LocalVectorIndex(

@@ -26,20 +26,6 @@ def create_lol_langchain_tools(
             "stats": snapshot["stats"],
         }
 
-    def get_build_recommendation(champion: str, role: str, patch: str | None = None) -> dict[str, Any]:
-        """Get local OP.GG item build, rune page, skill order, patch, source, and freshness."""
-        snapshot = store.latest_snapshot(champion=champion, role=role, patch=patch)
-        if not snapshot:
-            return _not_found("build_recommendation", champion=champion, role=role, patch=patch)
-        return {
-            "champion": snapshot["champion"],
-            "role": snapshot["role"],
-            **snapshot_metadata(snapshot),
-            "builds": snapshot["builds"],
-            "runes": snapshot["runes"],
-            "skills": snapshot["skills"],
-        }
-
     def get_matchup(champion: str, opponent: str, role: str, patch: str | None = None) -> dict[str, Any]:
         """Get local OP.GG matchup stats for a champion versus an opponent in a role."""
         matchup = store.get_matchup(champion=champion, opponent=opponent, role=role, patch=patch)
@@ -74,7 +60,6 @@ def create_lol_langchain_tools(
 
     return [
         StructuredTool.from_function(get_champion_stats),
-        StructuredTool.from_function(get_build_recommendation),
         StructuredTool.from_function(get_matchup),
         StructuredTool.from_function(find_matchups),
         StructuredTool.from_function(search_champion_entities),

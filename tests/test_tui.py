@@ -90,10 +90,6 @@ class FakeTools:
         self.calls.append(("get_champion_stats", (champion,), {"role": role, "patch": patch}))
         return {"champion": champion, "role": role, "patch": patch or "14.10", "source": "opgg", "freshness": "fresh", "stats": {}}
 
-    def get_build_recommendation(self, champion: str, role: str, patch: str | None = None) -> dict:
-        self.calls.append(("get_build_recommendation", (champion, role), {"patch": patch}))
-        return {"champion": champion, "role": role, "patch": patch or "14.10", "source": "opgg", "freshness": "fresh", "builds": []}
-
     def get_matchup(self, champion: str, opponent: str, role: str, patch: str | None = None) -> dict:
         self.calls.append(("get_matchup", (champion, opponent, role), {"patch": patch}))
         return {"champion": champion, "opponent": opponent, "role": role, "patch": patch or "14.10", "source": "opgg", "freshness": "fresh"}
@@ -364,7 +360,6 @@ class RecordingUpdateApp(LolMetaTuiApp):
 def test_parse_line_recognizes_chat_and_commands():
     assert parse_line("Ahri mid 胜率怎么样") == ParsedInput("chat", ["Ahri mid 胜率怎么样"])
     assert parse_line("/stats Ahri mid") == ParsedInput("stats", ["Ahri", "mid"])
-    assert parse_line('/build "Miss Fortune" bot 14.10') == ParsedInput("build", ["Miss Fortune", "bot", "14.10"])
     assert parse_line("/matchup Aatrox Fiora top") == ParsedInput("matchup", ["Aatrox", "Fiora", "top"])
     assert parse_line("/refresh opgg") == ParsedInput("refresh", ["opgg"])
     assert parse_line("/refresh-status") == ParsedInput("refresh-status", [])
@@ -695,16 +690,16 @@ async def test_textual_app_preserves_help_unknown_and_missing_arg_messages():
         command = app.query_one("#command-input")
         command.value = "/help"
         await pilot.press("enter")
-        command.value = "/build Ahri"
-        await pilot.press("enter")
         command.value = "/unknown"
+        await pilot.press("enter")
+        command.value = "/build Ahri"
         await pilot.press("enter")
         await pilot.pause()
 
         rendered = "\n".join(str(widget.content) for widget in app.query(".message"))
         assert "Commands:" in rendered
-        assert "Usage: /build <champion> <role> [patch]" in rendered
         assert "Unknown command: /unknown" in rendered
+        assert "Unknown command: /build" in rendered
 
 
 def test_handle_chat_input_calls_ask_and_prints_metadata():
@@ -827,7 +822,6 @@ def test_handle_tool_commands_dispatch_to_lol_tools():
 
     assert handle_line("/refresh opgg", tools, output) is True
     assert handle_line("/stats Ahri mid 14.10", tools, output) is True
-    assert handle_line('/build "Miss Fortune" bot', tools, output) is True
     assert handle_line("/matchup Aatrox Fiora top", tools, output) is True
     assert handle_line("/search current adc strong", tools, output) is True
     assert handle_line("/rebuild-index", tools, output) is True
@@ -836,7 +830,6 @@ def test_handle_tool_commands_dispatch_to_lol_tools():
     assert tools.calls == [
         ("refresh_data", (), {"source": "opgg"}),
         ("get_champion_stats", ("Ahri",), {"role": "mid", "patch": "14.10"}),
-        ("get_build_recommendation", ("Miss Fortune", "bot"), {"patch": None}),
         ("get_matchup", ("Aatrox", "Fiora", "top"), {"patch": None}),
         ("search_lol_knowledge", ("current adc strong",), {"filters": None}),
         ("rebuild_vector_index", (), {}),
@@ -849,15 +842,11 @@ def test_tool_commands_parse_role_patch_from_the_right_and_join_champion_tokens(
     output = io.StringIO()
 
     assert handle_line("/stats Miss Fortune bot 16.10", tools, output) is True
-    assert handle_line("/build Miss Fortune bot", tools, output) is True
-    assert handle_line("/build 厄运小姐 下路", tools, output) is True
     assert handle_line("/matchup Miss Fortune Caitlyn bot 16.10", tools, output) is True
     assert handle_line("/matchup 盖伦 菲奥娜 上单", tools, output) is True
 
     assert tools.calls == [
         ("get_champion_stats", ("Miss Fortune",), {"role": "bot", "patch": "16.10"}),
-        ("get_build_recommendation", ("Miss Fortune", "bot"), {"patch": None}),
-        ("get_build_recommendation", ("厄运小姐", "bot"), {"patch": None}),
         ("get_matchup", ("Miss Fortune", "Caitlyn", "bot"), {"patch": "16.10"}),
         ("get_matchup", ("盖伦", "菲奥娜", "top"), {"patch": None}),
     ]
@@ -893,7 +882,7 @@ def test_handle_line_shows_usage_for_unknown_or_incomplete_commands():
     assert handle_line("/unknown", tools, output) is True
 
     rendered = output.getvalue()
-    assert "Usage: /build <champion> <role> [patch]" in rendered
+    assert "Unknown command: /build" in rendered
     assert "Unknown command: /unknown" in rendered
 
 

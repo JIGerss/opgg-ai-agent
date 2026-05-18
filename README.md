@@ -60,7 +60,6 @@ TUI commands:
 - `/refresh-status`
 - `/rebuild-index`
 - `/stats <champion> [role] [patch]`
-- `/build <champion> <role> [patch]`
 - `/matchup <champion> <opponent> <role> [patch]`
 - `/search <query>`
 - `/help`
@@ -131,7 +130,6 @@ After OP.GG data is refreshed, run `/rebuild-index` in the TUI or call the `rebu
 - `refresh_status()`
 - `rebuild_vector_index()`
 - `get_champion_stats(champion, role?, patch?)`
-- `get_build_recommendation(champion, role, patch?)`
 - `get_matchup(champion, opponent, role, patch?)`
 - `ask_lol_meta(question)`
 - `search_lol_knowledge(query, filters?)`
