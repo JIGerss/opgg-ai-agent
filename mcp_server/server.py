@@ -18,12 +18,6 @@ def get_tools() -> LolTools:
 
 
 @mcp.tool()
-def refresh_data(source: str = "all", mode: str | None = None, limit: int | None = None) -> dict[str, Any]:
-    """Refresh local Riot/Data Dragon and OP.GG data. Mode: manual, popular, or all. Limit caps OP.GG targets."""
-    return get_tools().refresh_data(source, mode=mode, limit=limit)
-
-
-@mcp.tool()
 def refresh_status() -> dict[str, Any]:
     """Return recent OP.GG batch refresh attempts and success/failure summary."""
     return get_tools().refresh_status()
@@ -45,6 +39,12 @@ def get_champion_stats(champion: str, role: str | None = None, patch: str | None
 def get_matchup(champion: str, opponent: str, role: str, patch: str | None = None) -> dict[str, Any]:
     """Return local matchup stats for a champion versus an opponent in a role."""
     return get_tools().get_matchup(champion, opponent=opponent, role=role, patch=patch)
+
+
+@mcp.tool()
+def get_datadragon_champion(champion: str, patch: str | None = None) -> dict[str, Any]:
+    """Fetch read-only zh_CN Data Dragon champion data by Chinese name/title or Data Dragon ID."""
+    return get_tools().get_datadragon_champion(champion, patch=patch)
 
 
 @mcp.tool()

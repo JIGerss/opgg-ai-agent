@@ -20,6 +20,7 @@ class Settings:
     opgg_champion_roles: list[tuple[str, str]] | None = None
     opgg_refresh_mode: str = "manual"
     opgg_max_targets: int = 30
+    opgg_max_roles_per_champion: int = 2
     opgg_tier: str = "emerald_plus"
     opgg_region: str = "global"
     opgg_mcp_url: str = "https://mcp-api.op.gg/mcp"
@@ -32,6 +33,12 @@ class Settings:
     openai_embedding_api_key: str | None = None
     openai_embedding_base_url: str | None = None
     openai_embedding_model: str | None = None
+    agent_max_tool_calls_per_tool: int = 5
+    rag_candidate_limit: int = 30
+    rag_final_limit: int = 8
+    rag_rrf_k: int = 60
+    rag_bm25_weight: float = 1.0
+    rag_vector_weight: float = 1.0
 
     @classmethod
     def from_env(cls) -> "Settings":
@@ -51,6 +58,10 @@ class Settings:
             opgg_champion_roles=_parse_champion_roles(config.get("OPGG_CHAMPION_ROLES")),
             opgg_refresh_mode=config.get("OPGG_REFRESH_MODE") or cls.opgg_refresh_mode,
             opgg_max_targets=_parse_int(config.get("OPGG_MAX_TARGETS"), cls.opgg_max_targets),
+            opgg_max_roles_per_champion=_parse_int(
+                config.get("OPGG_MAX_ROLES_PER_CHAMPION"),
+                cls.opgg_max_roles_per_champion,
+            ),
             opgg_tier=config.get("OPGG_TIER") or cls.opgg_tier,
             opgg_region=config.get("OPGG_REGION") or cls.opgg_region,
             opgg_mcp_url=config.get("OPGG_MCP_URL") or cls.opgg_mcp_url,
@@ -63,6 +74,12 @@ class Settings:
             openai_embedding_api_key=config.get("OPENAI_EMBEDDING_API_KEY") or "dummy",
             openai_embedding_base_url=config.get("OPENAI_EMBEDDING_BASE_URL"),
             openai_embedding_model=config.get("OPENAI_EMBEDDING_MODEL"),
+            agent_max_tool_calls_per_tool=_parse_int(config.get("AGENT_MAX_TOOL_CALLS_PER_TOOL"), cls.agent_max_tool_calls_per_tool),
+            rag_candidate_limit=_parse_int(config.get("RAG_CANDIDATE_LIMIT"), cls.rag_candidate_limit),
+            rag_final_limit=_parse_int(config.get("RAG_FINAL_LIMIT"), cls.rag_final_limit),
+            rag_rrf_k=_parse_int(config.get("RAG_RRF_K"), cls.rag_rrf_k),
+            rag_bm25_weight=_parse_float(config.get("RAG_BM25_WEIGHT"), cls.rag_bm25_weight),
+            rag_vector_weight=_parse_float(config.get("RAG_VECTOR_WEIGHT"), cls.rag_vector_weight),
         )
 
 
@@ -110,6 +127,13 @@ def _parse_csv_tuple(raw: str | None, default: tuple[str, ...]) -> tuple[str, ..
 def _parse_int(raw: str | None, default: int) -> int:
     try:
         return int(raw) if raw is not None else default
+    except ValueError:
+        return default
+
+
+def _parse_float(raw: str | None, default: float) -> float:
+    try:
+        return float(raw) if raw is not None else default
     except ValueError:
         return default
 

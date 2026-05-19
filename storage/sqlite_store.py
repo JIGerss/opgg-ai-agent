@@ -8,7 +8,7 @@ from pathlib import Path
 from typing import Any
 
 from ingestion.models import role_label, utc_now
-from ingestion.models import Champion, ChampionSnapshot, DocumentChunk, Matchup, normalize_role
+from ingestion.models import ChampionSnapshot, DocumentChunk, Matchup, normalize_role
 from retrieval.entity_aliases import ChampionAliasResolver, EntityAlias, DEFAULT_CHAMPION_ALIAS_OVERLAY
 
 INTERNAL_CHAMPION_ID_ALIASES = {
@@ -30,15 +30,7 @@ class SQLiteStore:
             conn.executescript(
                 """
                 PRAGMA journal_mode=WAL;
-                CREATE TABLE IF NOT EXISTS champions (
-                    id TEXT PRIMARY KEY,
-                    key TEXT NOT NULL,
-                    name TEXT NOT NULL,
-                    title TEXT NOT NULL,
-                    tags_json TEXT NOT NULL,
-                    blurb TEXT NOT NULL,
-                    patch TEXT NOT NULL
-                );
+                DROP TABLE IF EXISTS champions;
                 CREATE TABLE IF NOT EXISTS champion_snapshots (
                     patch TEXT NOT NULL,
                     champion_id TEXT,
@@ -99,50 +91,6 @@ class SQLiteStore:
         conn.row_factory = sqlite3.Row
         return conn
 
-    def upsert_champions(self, champions: list[Champion]) -> None:
-        with self.connect() as conn:
-            conn.executemany(
-                """
-                INSERT INTO champions (id, key, name, title, tags_json, blurb, patch)
-                VALUES (:id, :key, :name, :title, :tags_json, :blurb, :patch)
-                ON CONFLICT(id) DO UPDATE SET
-                    key=excluded.key,
-                    name=excluded.name,
-                    title=excluded.title,
-                    tags_json=excluded.tags_json,
-                    blurb=excluded.blurb,
-                    patch=excluded.patch
-                """,
-                [
-                    {
-                        "id": champion.id,
-                        "key": champion.key,
-                        "name": champion.name,
-                        "title": champion.title,
-                        "tags_json": json.dumps(champion.tags),
-                        "blurb": champion.blurb,
-                        "patch": champion.patch,
-                    }
-                    for champion in champions
-                ],
-            )
-
-    def list_champions(self) -> list[Champion]:
-        with self.connect() as conn:
-            rows = conn.execute("SELECT * FROM champions ORDER BY name").fetchall()
-        return [
-            Champion(
-                id=row["id"],
-                key=row["key"],
-                name=row["name"],
-                title=row["title"],
-                tags=json.loads(row["tags_json"]),
-                blurb=row["blurb"],
-                patch=row["patch"],
-            )
-            for row in rows
-        ]
-
     def upsert_entity_aliases(self, aliases: list[EntityAlias]) -> None:
         aliases = [alias for alias in aliases if alias.locale == "zh_CN" and _contains_cjk(alias.alias)]
         with self.connect() as conn:
@@ -189,6 +137,18 @@ class SQLiteStore:
             for row in rows
         ]
 
+    def list_alias_champion_ids(self) -> list[str]:
+        with self.connect() as conn:
+            rows = conn.execute(
+                """
+                SELECT DISTINCT canonical_id
+                FROM entity_aliases
+                WHERE entity_type = 'champion'
+                ORDER BY canonical_id
+                """
+            ).fetchall()
+        return [str(row["canonical_id"]) for row in rows]
+
     def champion_alias_resolver(self) -> ChampionAliasResolver:
         overlay = dict(DEFAULT_CHAMPION_ALIAS_OVERLAY)
         for alias in self.list_entity_aliases("champion"):
@@ -203,15 +163,28 @@ class SQLiteStore:
         resolved = self.champion_alias_resolver().resolve(value) or value
         normalized = _normalize_entity_key(resolved)
         with self.connect() as conn:
-            rows = conn.execute("SELECT id FROM champions").fetchall()
-        ids_by_normalized = {_normalize_entity_key(row["id"]): row["id"] for row in rows}
+            alias_rows = conn.execute(
+                """
+                SELECT DISTINCT canonical_id
+                FROM entity_aliases
+                WHERE entity_type = 'champion'
+                """
+            ).fetchall()
+            snapshot_rows = conn.execute(
+                """
+                SELECT DISTINCT champion_id, champion
+                FROM champion_snapshots
+                """
+            ).fetchall()
+        ids_by_normalized = {_normalize_entity_key(row["canonical_id"]): row["canonical_id"] for row in alias_rows}
+        for row in snapshot_rows:
+            champion_id = row["champion_id"] or row["champion"]
+            ids_by_normalized.setdefault(_normalize_entity_key(champion_id), champion_id)
+            ids_by_normalized.setdefault(_normalize_entity_key(row["champion"]), champion_id)
         return ids_by_normalized.get(normalized) or INTERNAL_CHAMPION_ID_ALIASES.get(normalized) or resolved
 
     def _official_champion_display_name(self, champion_id: str) -> str | None:
         with self.connect() as conn:
-            champion = conn.execute("SELECT name FROM champions WHERE id = ?", (champion_id,)).fetchone()
-            if champion and _contains_cjk(champion["name"]):
-                return champion["name"]
             alias = conn.execute(
                 """
                 SELECT alias

@@ -1,6 +1,6 @@
 # OPGG AI Agent
 
-Local stdio MCP server and LangChain agent for League of Legends meta questions. It stores Riot/Data Dragon static data and OP.GG-style Global Emerald+ snapshots in SQLite, builds local retrieval chunks, and exposes MCP tools, LangChain tools, and a Textual TUI for stats, builds, matchups, refreshes, and hybrid search.
+Local stdio MCP server and LangChain agent for League of Legends meta questions. It imports zh_CN Data Dragon champion and item knowledge plus OP.GG-style Global Emerald+ snapshots, turns them into local retrieval chunks, and exposes MCP tools, LangChain tools, and a Textual TUI for stats, builds, matchups, refreshes, and hybrid search.
 
 ## Setup
 
@@ -11,7 +11,7 @@ python -m pip install -e .[dev]
 Optional environment variables:
 
 - `RIOT_API_KEY`: reserved for Riot API expansion. Data Dragon endpoints do not require it.
-- `RIOT_LOCALES`: comma-separated Data Dragon locales used to build champion aliases. Default `zh_CN`. The local alias table stores Chinese champion aliases only; English Riot/Data Dragon IDs remain internal `champion_id` keys.
+- Data Dragon refresh uses `zh_CN` champion and item data. The local alias table stores Chinese champion aliases only; English Riot/Data Dragon IDs remain internal `champion_id` keys.
 - `LOL_AGENT_DATA_DIR`: default `data`.
 - `LOL_AGENT_SQLITE_PATH`: default `data/lol_meta.db`.
 - `LOL_AGENT_VECTOR_INDEX_PATH`: default `data/vector_index.json`.
@@ -20,7 +20,8 @@ Optional environment variables:
 - `OPGG_URL_TEMPLATE`: default `https://www.op.gg/champions/{champion}/build/{role}`.
 - `OPGG_CHAMPION_ROLES`: comma-separated manual refresh targets, for example `Ahri:mid,Aatrox:top`.
 - `OPGG_REFRESH_MODE`: `manual`, `popular`, or `all`. `manual` uses `OPGG_CHAMPION_ROLES`; `popular` uses a conservative built-in champion/role target list.
-- `OPGG_MAX_TARGETS`: caps OP.GG batch refresh targets. Default `30`.
+- `OPGG_MAX_TARGETS`: caps OP.GG batch refresh targets for `manual` and `popular` refreshes. Default `30`. `all` refreshes all champion-role candidates unless a `/refresh --all --limit N` limit is provided.
+- `OPGG_MAX_ROLES_PER_CHAMPION`: when using `OPGG_REFRESH_MODE=all` or `/refresh --all`, keep only the top N roles per champion by OP.GG pick rate. Default `2`.
 - `OPGG_TIER`: default `emerald_plus`.
 - `OPGG_REGION`: default `global`.
 - `OPGG_DATA_SOURCE`: `mcp`, `web`, or `web_then_mcp`. Default `mcp` uses the OP.GG MCP endpoint as the primary data source and avoids hitting WAF-protected champion pages during refresh.
@@ -33,6 +34,12 @@ Optional environment variables:
 - `OPENAI_EMBEDDING_BASE_URL`: OpenAI-compatible embedding API base URL for local BGE-M3, for example `http://127.0.0.1:8000/v1`.
 - `OPENAI_EMBEDDING_MODEL`: embedding model name, for example `bge-m3` or the exact name your local service exposes.
 - `OPENAI_EMBEDDING_API_KEY`: embedding API key. Use `dummy` when the local service does not validate keys.
+- `AGENT_MAX_TOOL_CALLS_PER_TOOL`: hard per-turn cap for each model-visible ReAct tool. Default `5`.
+- `RAG_CANDIDATE_LIMIT`: per-retriever candidate count before hybrid fusion. Default `30`.
+- `RAG_FINAL_LIMIT`: default number of chunks returned when a caller does not pass an explicit limit. Default `8`.
+- `RAG_RRF_K`: Reciprocal Rank Fusion smoothing constant. Larger values reduce the gap between adjacent ranks. Default `60`.
+- `RAG_BM25_WEIGHT`: BM25 contribution weight in RRF fusion. Default `1.0`.
+- `RAG_VECTOR_WEIGHT`: vector-search contribution weight in RRF fusion. Default `1.0`.
 
 The project automatically loads `.env` from the project root. Real process environment variables take precedence over values in `.env`.
 
@@ -55,8 +62,7 @@ The TUI shows a scrollable chat feed with a fixed command input at the bottom. N
 TUI commands:
 
 - Ask normally by typing a Chinese question, for example `阿狸中单胜率怎么样`.
-- `/refresh [riot|opgg|all]`
-- `/refresh opgg --popular --limit 30`
+- `/refresh [--popular|--all] [--limit N]`
 - `/refresh-status`
 - `/rebuild-index`
 - `/stats <champion> [role] [patch]`
@@ -71,19 +77,19 @@ Typical local RAG flow:
 
 ```powershell
 opgg-ai-agent-tui
-> /refresh opgg
+> /refresh
 > /rebuild-index
 > /search 上单盖伦出什么？
 > 上单盖伦出什么？
 ```
 
-`/refresh opgg` stores OP.GG snapshots and chunks in SQLite. `/rebuild-index` rebuilds the local Chroma collection from SQLite chunks using the configured BGE-M3 OpenAI-compatible embedding service.
+`/refresh` first imports zh_CN Data Dragon champion details and item knowledge as RAG chunks, then stores OP.GG snapshots and OP.GG chunks in SQLite according to `OPGG_REFRESH_MODE` / `OPGG_CHAMPION_ROLES`. `/rebuild-index` rebuilds the local Chroma collection from SQLite chunks using the configured BGE-M3 OpenAI-compatible embedding service.
 
 For a conservative batch import, run:
 
 ```powershell
 opgg-ai-agent-tui
-> /refresh opgg --popular --limit 30
+> /refresh --popular --limit 30
 > /refresh-status
 > /rebuild-index
 ```
@@ -126,24 +132,26 @@ After OP.GG data is refreshed, run `/rebuild-index` in the TUI or call the `rebu
 
 ## Tools
 
-- `refresh_data(source="riot" | "opgg" | "all")`
 - `refresh_status()`
 - `rebuild_vector_index()`
 - `get_champion_stats(champion, role?, patch?)`
 - `get_matchup(champion, opponent, role, patch?)`
+- `get_datadragon_champion(champion, patch?)`
 - `ask_lol_meta(question)`
 - `search_lol_knowledge(query, filters?)`
 
-All successful answers include `patch`, `source`, `tier`, `region`, and `freshness` when a local snapshot is available.
+Refresh is intentionally a local manual operation through the TUI/CLI (`/refresh [--popular|--all] [--limit N]`) rather than an MCP tool.
 
-`ask_lol_meta` uses a LangGraph workflow: parse query, structured data lookup, BM25 + Chroma hybrid retrieval, then optional LangChain model generation. Structured SQLite answers are preferred for stats/build/matchup questions. Explanation questions use BM25 over SQLite chunks plus Chroma semantic retrieval when `OPENAI_EMBEDDING_BASE_URL` and `OPENAI_EMBEDDING_MODEL` are configured; otherwise the vector path falls back to the local lexical index. If the model call fails or no model is configured, it returns the deterministic local fallback answer.
+Answers include `patch`, `source`, and `freshness` from the top retrieved chunk when that metadata is available. OP.GG chunks also carry `tier` and `region`.
+
+`ask_lol_meta` uses a pure RAG-first LangGraph workflow: the raw user question goes directly to BM25 + Chroma hybrid retrieval over SQLite `document_chunks`, then optional LangChain model generation. Hybrid retrieval uses weighted Reciprocal Rank Fusion (RRF), so BM25 and vector results are combined by rank instead of incomparable raw scores. It does not automatically parse the question or short-circuit to structured SQLite answers. The model-visible ReAct tools are limited to single-champion stats lookup and knowledge search, with `AGENT_MAX_TOOL_CALLS_PER_TOOL` enforcing a hard per-turn cap for each tool. Admin/index tools, matchup lookup, and Data Dragon direct lookup remain MCP/local capabilities rather than model tools. If the model call fails or no model is configured, it returns a deterministic fallback based only on retrieved chunks.
 
 ## LangChain
 
 The `langchain_agent` package is the primary agent layer:
 
 - `models`: builds a LangChain `ChatOpenAI` model from `.env`.
-- `tools`: exposes local champion stats, builds, matchups, vector-index rebuild, and knowledge search as LangChain tools.
+- `tools`: exposes only model-safe local champion stats and knowledge search as LangChain/ReAct tools.
 - `workflow`: runs the LangGraph retrieval and answer-generation workflow used by `ask_lol_meta`.
 - `mcp`: provides a local stdio MCP config and loader for `langchain-mcp-adapters`.
 

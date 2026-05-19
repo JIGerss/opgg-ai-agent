@@ -28,7 +28,6 @@ def build_langchain_chat_model(settings: Settings):
         model=settings.openai_model,
         temperature=0.2,
         timeout=30,
-        model_kwargs={"stream": False},
         **kwargs,
     )
 

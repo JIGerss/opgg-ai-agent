@@ -73,6 +73,57 @@ class Champion:
 
 
 @dataclass(frozen=True)
+class ChampionAbility:
+    key: str
+    name: str
+    description: str
+
+    def to_dict(self) -> dict[str, Any]:
+        return asdict(self)
+
+
+@dataclass(frozen=True)
+class ChampionDetail:
+    id: str
+    key: str
+    name: str
+    title: str
+    tags: list[str]
+    blurb: str
+    lore: str
+    ally_tips: list[str]
+    enemy_tips: list[str]
+    passive: ChampionAbility
+    abilities: list[ChampionAbility]
+    patch: str
+    locale: str = "zh_CN"
+
+    def to_dict(self) -> dict[str, Any]:
+        return asdict(self)
+
+
+@dataclass(frozen=True)
+class Item:
+    id: str
+    name: str
+    description: str
+    plaintext: str
+    gold_base: int
+    gold_total: int
+    gold_sell: int
+    purchasable: bool
+    tags: list[str]
+    maps: dict[str, bool]
+    from_items: list[str]
+    into_items: list[str]
+    patch: str
+    locale: str = "zh_CN"
+
+    def to_dict(self) -> dict[str, Any]:
+        return asdict(self)
+
+
+@dataclass(frozen=True)
 class ChampionStats:
     win_rate: float
     pick_rate: float

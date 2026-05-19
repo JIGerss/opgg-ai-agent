@@ -18,20 +18,19 @@ from ingestion.models import normalize_role
 from mcp_server.tools import LolTools
 
 
-HELP_TEXT = """Commands:
-  <question>                              Ask a natural-language LoL meta question
-  /refresh [riot|opgg|all]                Refresh local data
-  /refresh opgg --popular --limit 30      Refresh conservative OP.GG target batch
-  /refresh-status                         Show recent OP.GG refresh successes/failures
-  /rebuild-index                          Rebuild Chroma vectors from local chunks
-  /stats <champion> [role] [patch]        Show champion stats
-  /matchup <champion> <opponent> <role> [patch]
-  /search <query>                         Search local knowledge chunks
-  /help                                   Show this help
-  /exit                                   Quit
+HELP_TEXT = """命令：
+  <问题>                                直接提问英雄联盟版本、英雄、出装或对线问题
+  /refresh [--popular|--all] [--limit N]  刷新 Data Dragon 与 OP.GG 本地数据
+  /refresh-status                         查看最近刷新状态
+  /rebuild-index                          重建本地向量索引
+  /stats <英雄> [位置] [版本]              查看英雄统计
+  /matchup <英雄> <对手> <位置> [版本]     查看对线数据
+  /search <查询>                           检索本地知识库
+  /help                                    显示帮助
+  /exit                                    退出
 """
 
-WELCOME_TEXT = "Welcome to OPGG AI Agent.\nAsk a League meta question or type /help for commands."
+WELCOME_TEXT = HELP_TEXT.rstrip()
 
 
 @dataclass(frozen=True)
@@ -59,8 +58,8 @@ class LolMetaTuiApp(App):
     """Textual chat UI for the local League meta tools."""
 
     TITLE = "OPGG AI Agent"
-    SUB_TITLE = "Local League meta assistant"
-    BINDINGS = [("ctrl+c", "quit", "Quit")]
+    SUB_TITLE = "本地英雄联盟版本助手"
+    BINDINGS = [("ctrl+c", "quit", "退出")]
     ENABLE_COMMAND_PALETTE = False
     CSS = """
     Screen {
@@ -124,7 +123,6 @@ class LolMetaTuiApp(App):
         self.process_details: list[DetailView] = []
         self.last_answer_markdown: str | None = None
         self._current_answer_widget: Markdown | None = None
-        self._pending_tool_calls: dict[str, dict[str, Any]] = {}
         self._follow_output_to_bottom = False
 
     def compose(self) -> ComposeResult:
@@ -132,7 +130,7 @@ class LolMetaTuiApp(App):
         with VerticalScroll(id="feed"):
             yield Static(WELCOME_TEXT, classes="message welcome-message", markup=False)
         with Horizontal(id="command-row"):
-            yield Input(placeholder="Ask a question or type /help", id="command-input")
+            yield Input(placeholder="输入问题或 /help", id="command-input")
 
     def on_mount(self) -> None:
         self.query_one("#command-input", Input).focus()
@@ -147,7 +145,7 @@ class LolMetaTuiApp(App):
     async def _handle_line(self, line: str) -> None:
         parsed = parse_line(line)
         if parsed.command == "exit":
-            await self._add_system_message("Bye.")
+            await self._add_system_message("再见。")
             self.exit()
             return
         if parsed.command == "empty":
@@ -158,7 +156,6 @@ class LolMetaTuiApp(App):
 
         await self._add_user_message(line)
         self._current_answer_widget = None
-        self._pending_tool_calls = {}
         self._follow_output_to_bottom = False
         try:
             await self._dispatch(parsed)
@@ -172,8 +169,8 @@ class LolMetaTuiApp(App):
             await self._run_chat(args[0])
             return
         if command == "refresh":
-            source, mode, limit = _parse_refresh_args(args)
-            await self._show_non_chat_result(self.tools.refresh_data(source=source, mode=mode, limit=limit))
+            mode, limit = _parse_refresh_args(args)
+            await self._show_non_chat_result(self.tools.refresh_data(mode=mode, limit=limit))
             return
         if command == "refresh-status":
             await self._show_non_chat_result(self.tools.refresh_status())
@@ -184,7 +181,7 @@ class LolMetaTuiApp(App):
         if command == "stats":
             parsed_args = _parse_stats_args(args)
             if parsed_args is None:
-                await self._add_system_message("Usage: /stats <champion> [role] [patch]")
+                await self._add_system_message("用法：/stats <英雄> [位置] [版本]")
                 return
             champion, role, patch = parsed_args
             await self._show_non_chat_result(self.tools.get_champion_stats(champion, role=role, patch=patch))
@@ -192,19 +189,19 @@ class LolMetaTuiApp(App):
         if command == "matchup":
             parsed_args = _parse_matchup_args(args)
             if parsed_args is None:
-                await self._add_system_message("Usage: /matchup <champion> <opponent> <role> [patch]")
+                await self._add_system_message("用法：/matchup <英雄> <对手> <位置> [版本]")
                 return
             champion, opponent, role, patch = parsed_args
             await self._show_non_chat_result(self.tools.get_matchup(champion, opponent, role, patch=patch))
             return
         if command == "search":
             if not args:
-                await self._add_system_message("Usage: /search <query>")
+                await self._add_system_message("用法：/search <查询>")
                 return
             await self._show_non_chat_result(self.tools.search_lol_knowledge(" ".join(args)))
             return
 
-        await self._add_system_message(f"Unknown command: /{command}\n{HELP_TEXT.rstrip()}")
+        await self._add_system_message(f"未知命令：/{command}\n{HELP_TEXT.rstrip()}")
 
     async def _run_chat(self, question: str) -> None:
         result = await asyncio.to_thread(self.tools.ask_lol_meta, question)
@@ -229,7 +226,7 @@ class LolMetaTuiApp(App):
             await self._add_detail(
                 DetailView(
                     kind="retrieval",
-                    title="Retrieval Results",
+                    title="检索结果",
                     summary=_summarize_chunks(result.get("chunks", []), mode=str(result.get("query", ""))),
                     payload=result,
                 )
@@ -238,7 +235,7 @@ class LolMetaTuiApp(App):
         await self._add_detail(
             DetailView(
                 kind="tool_result",
-                title="Tool Result",
+                title="工具结果",
                 summary=_summarize_tool_output(result) if isinstance(result, dict) else str(result),
                 payload=result,
             )
@@ -247,7 +244,7 @@ class LolMetaTuiApp(App):
     async def _add_user_message(self, text: str) -> None:
         feed = self.query_one("#feed", VerticalScroll)
         autoscroll = _should_autoscroll(feed)
-        await feed.mount(Static(f"You: {text}", classes="message user-message", markup=False))
+        await feed.mount(Static(f"你：{text}", classes="message user-message", markup=False))
         _scroll_end_if(feed, autoscroll)
 
     async def _add_system_message(self, text: str) -> None:
@@ -259,7 +256,7 @@ class LolMetaTuiApp(App):
     async def _add_error(self, text: str) -> None:
         feed = self.query_one("#feed", VerticalScroll)
         autoscroll = _should_autoscroll(feed)
-        await feed.mount(Static(f"Error: {text}", classes="message error", markup=False))
+        await feed.mount(Static(f"错误：{text}", classes="message error", markup=False))
         _scroll_end_if(feed, autoscroll)
 
     async def _add_detail(self, detail: DetailView) -> None:
@@ -267,12 +264,8 @@ class LolMetaTuiApp(App):
         feed = self.query_one("#feed", VerticalScroll)
         autoscroll = _should_autoscroll(feed)
         payload = _to_pretty_json(detail.payload)
-        children: list[Static] = []
-        if detail.summary:
-            children.append(Static(detail.summary, classes="detail-summary", markup=False))
-        children.append(Static(payload, classes="detail-json", markup=False))
         collapsible = Collapsible(
-            *children,
+            Static(payload, classes="detail-json", markup=False),
             title=_detail_display_title(detail),
             collapsed=True,
         )
@@ -298,26 +291,6 @@ class LolMetaTuiApp(App):
         await widget.update(markdown)
         _scroll_end_if(feed, autoscroll)
 
-    def _build_or_store_stream_detail(self, event: dict[str, Any]) -> DetailView | None:
-        event_type = event.get("type")
-        if event_type == "tool_call":
-            self._pending_tool_calls[_tool_event_key(event)] = event
-            return None
-        if event_type == "tool_result":
-            call = self._pending_tool_calls.pop(_tool_event_key(event), None)
-            return build_tool_interaction_detail(call, event)
-        return build_stream_detail(event)
-
-    def _flush_pending_tool_details(self) -> list[DetailView]:
-        details = [
-            detail
-            for call in self._pending_tool_calls.values()
-            if (detail := build_tool_interaction_detail(call, None)) is not None
-        ]
-        self._pending_tool_calls = {}
-        return details
-
-
 def parse_line(line: str) -> ParsedInput:
     stripped = line.strip()
     if not stripped:
@@ -338,7 +311,7 @@ def handle_line(line: str, tools: LolTools, output: TextIO = sys.stdout) -> bool
     if command == "empty":
         return True
     if command == "exit":
-        output.write("Bye.\n")
+        output.write("再见。\n")
         return False
     if command == "help":
         output.write(HELP_TEXT)
@@ -347,8 +320,8 @@ def handle_line(line: str, tools: LolTools, output: TextIO = sys.stdout) -> bool
         _print_result(tools.ask_lol_meta(args[0]), output)
         return True
     if command == "refresh":
-        source, mode, limit = _parse_refresh_args(args)
-        _print_result(tools.refresh_data(source=source, mode=mode, limit=limit), output)
+        mode, limit = _parse_refresh_args(args)
+        _print_result(tools.refresh_data(mode=mode, limit=limit), output)
         return True
     if command == "refresh-status":
         _print_result(tools.refresh_status(), output)
@@ -359,7 +332,7 @@ def handle_line(line: str, tools: LolTools, output: TextIO = sys.stdout) -> bool
     if command == "stats":
         parsed_args = _parse_stats_args(args)
         if parsed_args is None:
-            output.write("Usage: /stats <champion> [role] [patch]\n")
+            output.write("用法：/stats <英雄> [位置] [版本]\n")
             return True
         champion, role, patch = parsed_args
         _print_result(tools.get_champion_stats(champion, role=role, patch=patch), output)
@@ -367,19 +340,19 @@ def handle_line(line: str, tools: LolTools, output: TextIO = sys.stdout) -> bool
     if command == "matchup":
         parsed_args = _parse_matchup_args(args)
         if parsed_args is None:
-            output.write("Usage: /matchup <champion> <opponent> <role> [patch]\n")
+            output.write("用法：/matchup <英雄> <对手> <位置> [版本]\n")
             return True
         champion, opponent, role, patch = parsed_args
         _print_result(tools.get_matchup(champion, opponent, role, patch=patch), output)
         return True
     if command == "search":
         if not args:
-            output.write("Usage: /search <query>\n")
+            output.write("用法：/search <查询>\n")
             return True
         _print_result(tools.search_lol_knowledge(" ".join(args)), output)
         return True
 
-    output.write(f"Unknown command: /{command}\n")
+    output.write(f"未知命令：/{command}\n")
     output.write(HELP_TEXT)
     return True
 
@@ -399,10 +372,10 @@ def run_repl(tools: LolTools | None = None, input_stream: TextIO = sys.stdin, ou
             if not handle_line(line, tools, output):
                 break
         except KeyboardInterrupt:
-            output.write("\nBye.\n")
+            output.write("\n再见。\n")
             break
         except Exception as exc:  # noqa: BLE001 - REPL should not crash on one failed command.
-            output.write(f"Error: {exc}\n")
+            output.write(f"错误：{exc}\n")
 
 
 def main() -> None:
@@ -422,7 +395,7 @@ def build_result_view(result: dict[str, Any]) -> ResultView:
             details.append(
                 DetailView(
                     kind="structured",
-                    title="Structured Data",
+                    title="结构化数据",
                     summary=_summarize_structured_payload(data["structured"], mode),
                     payload=payload,
                 )
@@ -431,7 +404,7 @@ def build_result_view(result: dict[str, Any]) -> ResultView:
                 details.append(
                     DetailView(
                         kind="retrieval",
-                        title="Retrieval Evidence",
+                        title="检索证据",
                         summary=_summarize_chunks(data.get("chunks", []), mode=mode),
                         payload={"mode": mode, "chunks": data.get("chunks", [])},
                     )
@@ -439,8 +412,8 @@ def build_result_view(result: dict[str, Any]) -> ResultView:
         elif data.get("chunks"):
             details.append(
                 DetailView(
-                    kind="retrieval",
-                    title="Retrieval Evidence",
+                kind="retrieval",
+                title="检索证据",
                     summary=_summarize_chunks(data.get("chunks", []), mode=mode),
                     payload={"mode": mode, "chunks": data.get("chunks", [])},
                 )
@@ -448,37 +421,22 @@ def build_result_view(result: dict[str, Any]) -> ResultView:
         elif data:
             details.append(
                 DetailView(
-                    kind="structured",
-                    title="Structured Data",
+                kind="structured",
+                title="结构化数据",
                     summary=_summarize_structured_payload(data, mode),
                     payload={"mode": mode, "structured": data},
                 )
             )
 
     tool_calls = (result.get("tools") or {}).get("calls") or []
-    if tool_calls:
-        normalized_calls = [_normalize_tool_call_record(call) for call in tool_calls]
+    for call in tool_calls:
+        normalized_call = _normalize_tool_call_record(call)
         details.append(
             DetailView(
-                kind="tool_calls",
-                title="Tool Calls",
-                summary=_summarize_tool_calls(normalized_calls),
-                payload={"calls": normalized_calls},
-            )
-        )
-
-    metadata = {
-        key: result[key]
-        for key in ("patch", "source", "tier", "region", "freshness", "generation")
-        if result.get(key) is not None
-    }
-    if metadata:
-        details.append(
-            DetailView(
-                kind="metadata",
-                title="Metadata",
-                summary=_format_key_values(metadata),
-                payload=metadata,
+                kind="tool_call",
+                title=f"工具调用：{normalized_call.get('name', 'unknown')}",
+                summary=_summarize_tool_call(normalized_call),
+                payload=normalized_call,
             )
         )
 
@@ -486,64 +444,6 @@ def build_result_view(result: dict[str, Any]) -> ResultView:
     if result.get("error"):
         error = f"{result.get('error')}: {result.get('message', '')}".rstrip()
     return ResultView(answer_markdown=str(result.get("answer", "")), details=details, error=error)
-
-
-def build_stream_detail(event: dict[str, Any]) -> DetailView | None:
-    event_type = event.get("type")
-    if event_type == "prefetch":
-        mode = str(event.get("mode", "unknown"))
-        summary = str(event.get("summary") or "").strip()
-        summary_text = f"mode={mode}" + (f", {summary}" if summary else "")
-        payload = {key: value for key, value in event.items() if key != "type"}
-        return DetailView(kind="prefetch", title="Prefetch", summary=summary_text, payload=payload)
-    if event_type == "tool_call":
-        args = _normalize_tool_args(event.get("args"))
-        parts = [f"tool={event.get('name', 'unknown')}"]
-        if args:
-            parts.append(_format_key_values(args))
-        return DetailView(kind="tool_call", title="Tool Call", summary=", ".join(parts), payload=args)
-    if event_type == "tool_result":
-        output_payload = event.get("output")
-        summary = _summarize_stream_output(output_payload)
-        return DetailView(
-            kind="tool_result",
-            title="Tool Result",
-            summary=summary,
-            payload=output_payload,
-        )
-    return None
-
-
-def build_tool_interaction_detail(
-    call_event: dict[str, Any] | None,
-    result_event: dict[str, Any] | None,
-) -> DetailView | None:
-    event = call_event or result_event or {}
-    args = _extract_tool_args(call_event)
-    if not args:
-        args = _extract_tool_args(result_event)
-    output_payload = (result_event or {}).get("output")
-    if not args and isinstance(output_payload, dict):
-        args = _normalize_tool_args(output_payload.get("query"))
-    name = event.get("name", "unknown")
-    if not name and not args and output_payload is None:
-        return None
-    round_number = event.get("round") or 0
-    payload = {
-        "id": event.get("id"),
-        "round": round_number,
-        "name": name,
-        "args": args,
-        "output": output_payload,
-    }
-    return DetailView(kind="tool", title=_format_tool_detail_title(str(name), args), summary="", payload=payload)
-
-
-def _tool_event_key(event: dict[str, Any]) -> str:
-    event_id = event.get("id")
-    if event_id:
-        return str(event_id)
-    return f"{event.get('round') or 0}:{event.get('name', 'unknown')}"
 
 
 def _parse_stats_args(args: list[str]) -> tuple[str, str | None, str | None] | None:
@@ -590,14 +490,10 @@ def _normalize_role_token(value: str) -> str:
     return normalize_role(value) or value
 
 
-def _parse_refresh_args(args: list[str]) -> tuple[str, str | None, int | None]:
-    source = "all"
+def _parse_refresh_args(args: list[str]) -> tuple[str | None, int | None]:
     mode = None
     limit = None
     index = 0
-    if args and not args[0].startswith("--"):
-        source = args[0]
-        index = 1
     while index < len(args):
         arg = args[index]
         if arg in {"--popular", "--conservative"}:
@@ -610,14 +506,14 @@ def _parse_refresh_args(args: list[str]) -> tuple[str, str | None, int | None]:
             limit = int(args[index + 1])
             index += 1
         index += 1
-    return source, mode, limit
+    return mode, limit
 
 
 def _print_startup(settings: Settings, output: TextIO) -> None:
-    generation = "enabled" if settings.openai_api_key and settings.openai_model else "disabled"
-    output.write("OPGG AI Agent TUI\n")
-    output.write(f"data={Path(settings.sqlite_path)}\n")
-    output.write(f"openai-compatible-generation={generation}\n")
+    generation = "已启用" if settings.openai_api_key and settings.openai_model else "未启用"
+    output.write("OPGG 智能体 TUI\n")
+    output.write(f"数据={Path(settings.sqlite_path)}\n")
+    output.write(f"OpenAI 兼容生成={generation}\n")
 
 
 def _print_result(result: dict[str, Any], output: TextIO) -> None:
@@ -628,7 +524,7 @@ def _print_result(result: dict[str, Any], output: TextIO) -> None:
         _print_chat_result(result, output)
         return
 
-    _print_section("TOOL RESULT", output)
+    _print_section("工具结果", output)
     if result.get("error"):
         output.write(f"{result['error']}: {result.get('message', '')}\n")
     output.write(json.dumps(result, ensure_ascii=False, indent=2, sort_keys=True))
@@ -639,44 +535,41 @@ def _print_chat_result(result: dict[str, Any], output: TextIO) -> None:
     rag = result.get("rag") or {}
     data = result.get("data")
     if isinstance(data, dict) and data.get("structured"):
-        _print_section("STRUCTURED DATA", output)
+        _print_section("结构化数据", output)
         if rag:
-            output.write(f"mode: {rag.get('mode', 'unknown')}\n")
+            output.write(f"模式：{rag.get('mode', 'unknown')}\n")
         _print_structured_data(data["structured"], output)
-        _print_section("RETRIEVAL EVIDENCE", output)
+        _print_section("检索证据", output)
         _print_chunks(data.get("chunks", []), output)
     elif isinstance(data, dict) and data.get("chunks"):
-        _print_section("RETRIEVAL EVIDENCE", output)
+        _print_section("检索证据", output)
         if rag:
-            output.write(f"mode: {rag.get('mode', 'unknown')}\n")
+            output.write(f"模式：{rag.get('mode', 'unknown')}\n")
         _print_chunks(data.get("chunks", []), output)
     else:
-        _print_section("STRUCTURED DATA", output)
+        _print_section("结构化数据", output)
         if rag:
-            output.write(f"mode: {rag.get('mode', 'unknown')}\n")
+            output.write(f"模式：{rag.get('mode', 'unknown')}\n")
         if isinstance(data, dict):
             _print_structured_data(data, output)
 
     tool_calls = (result.get("tools") or {}).get("calls") or []
     if tool_calls:
-        _print_section("TOOL CALLS", output)
+        _print_section("工具调用", output)
         _print_tool_calls(tool_calls, output)
 
-    _print_section("METADATA", output)
-    _print_metadata(result, output)
-
-    _print_section("ANSWER", output)
+    _print_section("回答", output)
     output.write(f"{str(result['answer']).rstrip()}\n")
     if result.get("error"):
         output.write(f"{result['error']}: {result.get('message', '')}\n")
 
 
 def _print_search_result(result: dict[str, Any], output: TextIO) -> None:
-    _print_section("RETRIEVAL RESULTS", output)
-    output.write(f"query: {result.get('query', '')}\n")
+    _print_section("检索结果", output)
+    output.write(f"查询：{result.get('query', '')}\n")
     filters = result.get("filters") or {}
     if filters:
-        output.write(f"filters: {_format_key_values(filters)}\n")
+        output.write(f"过滤：{_format_key_values(filters)}\n")
     _print_chunks(result.get("chunks", []), output)
 
 
@@ -684,72 +577,56 @@ def _print_section(title: str, output: TextIO) -> None:
     output.write(f"{title}\n")
 
 
-def _summarize_stream_output(output_payload: Any) -> str:
-    if isinstance(output_payload, dict):
-        return _summarize_tool_output(output_payload)
-    return "" if output_payload is None else str(output_payload)
-
-
-def _print_metadata(result: dict[str, Any], output: TextIO) -> None:
-    for key in ("patch", "source", "freshness"):
-        value = result.get(key)
-        if value:
-            output.write(f"{key}: {value}\n")
-    generation = result.get("generation")
-    if generation:
-        output.write(f"generation: {json.dumps(generation, ensure_ascii=False, sort_keys=True)}\n")
-
-
 def _print_structured_data(data: dict[str, Any], output: TextIO) -> None:
     for key in ("champion", "champion_id"):
         if data.get(key):
             output.write(f"{key}: {data[key]}\n")
     if data.get("role_label") and data.get("role"):
-        output.write(f"role: {data['role_label']} ({data['role']})\n")
+        output.write(f"位置：{data['role_label']} ({data['role']})\n")
     elif data.get("role"):
-        output.write(f"role: {data['role']}\n")
+        output.write(f"位置：{data['role']}\n")
     if data.get("opponent"):
         opponent = data["opponent"]
         opponent_id = data.get("opponent_id")
-        output.write(f"opponent: {opponent} ({opponent_id})\n" if opponent_id else f"opponent: {opponent}\n")
+        output.write(f"对手：{opponent} ({opponent_id})\n" if opponent_id else f"对手：{opponent}\n")
     stats = data.get("stats") or {}
     if stats:
-        output.write("stats:\n")
+        output.write("统计：\n")
         for key, value in stats.items():
             metric_key, metric_value = _format_metric_value(key, value)
             output.write(f"  {metric_key}: {metric_value}\n")
     for index, build in enumerate(data.get("builds") or [], start=1):
         items = ", ".join(str(item) for item in build.get("items", []))
         suffix = _format_optional_rates(build)
-        output.write(f"build #{index}: {items}{suffix}\n")
+        output.write(f"出装 #{index}: {items}{suffix}\n")
     for index, rune in enumerate(data.get("runes") or [], start=1):
         parts = [rune.get("primary"), rune.get("keystone"), rune.get("secondary")]
         suffix = _format_optional_rates(rune)
-        output.write(f"runes #{index}: {' / '.join(str(part) for part in parts if part)}{suffix}\n")
+        output.write(f"符文 #{index}: {' / '.join(str(part) for part in parts if part)}{suffix}\n")
     skills = data.get("skills")
     if skills:
         order = " > ".join(str(item) for item in skills.get("order", []))
         suffix = _format_optional_rates(skills)
-        output.write(f"skills: {order}{suffix}\n")
+        output.write(f"技能：{order}{suffix}\n")
     matchup = data.get("matchup")
     if matchup:
-        output.write(f"matchup: {_format_key_values(_format_metric_value(key, value) for key, value in matchup.items())}\n")
+        output.write(f"对线：{_format_key_values(_format_metric_value(key, value) for key, value in matchup.items())}\n")
     for index, matchup_entry in enumerate(data.get("matchups") or [], start=1):
         matchup_payload = matchup_entry.get("matchup") or {}
         if matchup_payload:
             output.write(
-                f"matchup #{index}: "
+                f"对线 #{index}: "
                 f"{_format_key_values(_format_metric_value(key, value) for key, value in matchup_payload.items())}\n"
             )
     champion_snapshot = data.get("champion_snapshot") or {}
     for index, build in enumerate(champion_snapshot.get("builds") or [], start=1):
         items = ", ".join(str(item) for item in build.get("items", []))
         suffix = _format_optional_rates(build)
-        output.write(f"champion build #{index}: {items}{suffix}\n")
+        output.write(f"己方出装 #{index}: {items}{suffix}\n")
     opponent_snapshot = data.get("opponent_snapshot") or {}
     opponent_stats = opponent_snapshot.get("stats") or {}
     if opponent_stats:
-        output.write("opponent stats:\n")
+        output.write("对手统计：\n")
         for key, value in opponent_stats.items():
             metric_key, metric_value = _format_metric_value(key, value)
             output.write(f"  {metric_key}: {metric_value}\n")
@@ -757,7 +634,7 @@ def _print_structured_data(data: dict[str, Any], output: TextIO) -> None:
 
 def _print_chunks(chunks: list[dict[str, Any]], output: TextIO) -> None:
     if not chunks:
-        output.write("no chunks\n")
+        output.write("无片段\n")
         return
     for index, chunk in enumerate(chunks, start=1):
         metadata = chunk.get("metadata", {})
@@ -766,15 +643,15 @@ def _print_chunks(chunks: list[dict[str, Any]], output: TextIO) -> None:
         score_text = f" | score={float(score):.3f}" if score is not None else ""
         section = metadata.get("section")
         section_text = f" | section={section}" if section else ""
-        output.write(f"[{index}] {chunk.get('id')} | retrieval={retrieval}{score_text}{section_text}\n")
-        output.write(f"    text: {chunk.get('text', '')}\n")
+        output.write(f"[{index}] {chunk.get('id')} | 检索={retrieval}{score_text}{section_text}\n")
+        output.write(f"    文本：{chunk.get('text', '')}\n")
         visible_metadata = {
             key: metadata[key]
             for key in ("champion", "champion_id", "role_label", "role", "opponent", "opponent_id", "patch", "source", "freshness")
             if metadata.get(key) is not None
         }
         if visible_metadata:
-            output.write(f"    metadata: {_format_key_values(visible_metadata)}\n")
+            output.write(f"    元数据：{_format_key_values(visible_metadata)}\n")
 
 
 def _print_tool_calls(calls: list[dict[str, Any]], output: TextIO) -> None:
@@ -782,13 +659,13 @@ def _print_tool_calls(calls: list[dict[str, Any]], output: TextIO) -> None:
         output.write(f"[{index}] {call.get('name', 'unknown')}\n")
         args = _normalize_tool_args(call.get("args"))
         if args:
-            output.write(f"    args: {_format_key_values(args)}\n")
+            output.write(f"    参数：{_format_key_values(args)}\n")
         output_payload = call.get("output")
         if isinstance(output_payload, dict):
             summary = _summarize_tool_output(output_payload)
-            output.write(f"    output: {summary}\n")
+            output.write(f"    输出：{summary}\n")
         elif output_payload is not None:
-            output.write(f"    output: {output_payload}\n")
+            output.write(f"    输出：{output_payload}\n")
 
 
 def _summarize_tool_output(payload: dict[str, Any]) -> str:
@@ -808,7 +685,7 @@ def _summarize_tool_output(payload: dict[str, Any]) -> str:
 
 
 def _detail_display_title(detail: DetailView) -> str:
-    return f"{detail.title}: {detail.summary}" if detail.summary else detail.title
+    return detail.title
 
 
 def _should_autoscroll(feed: VerticalScroll) -> bool:
@@ -835,24 +712,6 @@ def _extract_tool_args(event: dict[str, Any] | None) -> dict[str, Any]:
     if args:
         return args
     return _normalize_tool_args(event.get("query"))
-
-
-def _format_tool_detail_title(name: str, args: dict[str, Any]) -> str:
-    clean_name = name if name and name != "None" else "unknown"
-    label = _format_tool_arg_label(args)
-    return f"Tool: {clean_name}({label})" if label else f"Tool: {clean_name}"
-
-
-def _format_tool_arg_label(args: dict[str, Any]) -> str:
-    if not args:
-        return ""
-    if "raw" in args and len(args) == 1:
-        return str(args["raw"])
-    preferred_keys = ("query", "champion", "opponent", "role", "patch")
-    preferred_values = [args[key] for key in preferred_keys if args.get(key) is not None]
-    if preferred_values:
-        return ", ".join(str(value) for value in preferred_values)
-    return _format_key_values(args)
 
 
 def _normalize_tool_args(args: Any) -> dict[str, Any]:
@@ -901,16 +760,11 @@ def _summarize_chunks(chunks: list[dict[str, Any]], mode: str | None = None) -> 
     return ", ".join(parts)
 
 
-def _summarize_tool_calls(calls: list[dict[str, Any]]) -> str:
-    names = []
-    for call in calls[:3]:
-        name = str(call.get("name", "unknown"))
-        args = _normalize_tool_args(call.get("args"))
-        if args:
-            name = f"{name}({_format_key_values(args)})"
-        names.append(name)
-    suffix = f", +{len(calls) - 3}" if len(calls) > 3 else ""
-    return f"calls={len(calls)}, " + ", ".join(names) + suffix
+def _summarize_tool_call(call: dict[str, Any]) -> str:
+    args = _normalize_tool_args(call.get("args"))
+    if args:
+        return _format_key_values(args)
+    return ""
 
 
 def _to_pretty_json(payload: Any) -> str:

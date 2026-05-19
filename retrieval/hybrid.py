@@ -10,11 +10,32 @@ from .bm25 import BM25Retriever
 from .query_parser import parse_question
 
 
+DEFAULT_RAG_CANDIDATE_LIMIT = 30
+DEFAULT_RAG_FINAL_LIMIT = 8
+DEFAULT_RAG_RRF_K = 60
+DEFAULT_RAG_BM25_WEIGHT = 1.0
+DEFAULT_RAG_VECTOR_WEIGHT = 1.0
+
+
 class HybridRetriever:
-    def __init__(self, store: SQLiteStore, vector_index: LocalVectorIndex) -> None:
+    def __init__(
+        self,
+        store: SQLiteStore,
+        vector_index: LocalVectorIndex,
+        candidate_limit: int = DEFAULT_RAG_CANDIDATE_LIMIT,
+        final_limit: int = DEFAULT_RAG_FINAL_LIMIT,
+        rrf_k: int = DEFAULT_RAG_RRF_K,
+        bm25_weight: float = DEFAULT_RAG_BM25_WEIGHT,
+        vector_weight: float = DEFAULT_RAG_VECTOR_WEIGHT,
+    ) -> None:
         self.store = store
         self.vector_index = vector_index
         self.bm25 = BM25Retriever(store)
+        self.candidate_limit = max(1, candidate_limit)
+        self.final_limit = max(1, final_limit)
+        self.rrf_k = max(1, rrf_k)
+        self.bm25_weight = max(0.0, bm25_weight)
+        self.vector_weight = max(0.0, vector_weight)
 
     def answer_structured(self, question: str) -> dict[str, Any] | None:
         parsed = parse_question(question, resolver=self.store.champion_alias_resolver())
@@ -72,35 +93,23 @@ class HybridRetriever:
                 }
         return None
 
-    def search(self, query: str, filters: dict[str, str] | None = None, limit: int = 5) -> list[dict[str, Any]]:
-        parsed = parse_question(query, resolver=self.store.champion_alias_resolver())
-        if parsed.champion and parsed.opponent and not filters:
-            return self._search_matchup_context(query, limit)
+    def search(self, query: str, filters: dict[str, str] | None = None, limit: int | None = None) -> list[dict[str, Any]]:
         metadata_filter = dict(filters or {})
-        if parsed.champion:
-            metadata_filter.setdefault("champion_id", self.store.canonical_champion_id(parsed.champion))
-        if parsed.role:
-            metadata_filter.setdefault("role", normalize_role(parsed.role) or parsed.role)
-        if parsed.patch:
-            metadata_filter.setdefault("patch", parsed.patch)
-        if parsed.opponent:
-            metadata_filter.setdefault("opponent_id", self.store.canonical_champion_id(parsed.opponent))
-        if parsed.wants_build and parsed.role and parsed.champion and not parsed.opponent:
-            metadata_filter.setdefault("section", "build")
-        elif parsed.wants_matchup and not parsed.wants_build:
-            metadata_filter.setdefault("section", "matchup")
-        expand_terms = []
-        if parsed.champion:
-            expand_terms = [edge["target_id"] for edge in self.store.graph_neighbors("champion", self.store.canonical_champion_id(parsed.champion), limit=10)]
-        bm25_results = self.bm25.search(query, filters=metadata_filter, limit=limit * 2, expand_terms=expand_terms)
+        final_limit = max(1, limit or self.final_limit)
+        candidate_limit = max(self.candidate_limit, final_limit)
+        bm25_results = self.bm25.search(query, filters=metadata_filter, limit=candidate_limit, expand_terms=[])
         vector_results = [
             chunk.to_dict()
-            for chunk in self.vector_index.search(query, filters=metadata_filter, limit=limit * 2, expand_terms=expand_terms)
+            for chunk in self.vector_index.search(query, filters=metadata_filter, limit=candidate_limit, expand_terms=[])
         ]
-        fused = _fuse_results([("bm25", bm25_results, 0.55), ("vector", vector_results, 0.45)], limit=limit)
+        fused = _fuse_results(
+            [("bm25", bm25_results, self.bm25_weight), ("vector", vector_results, self.vector_weight)],
+            limit=final_limit,
+            rrf_k=self.rrf_k,
+        )
         if fused:
             return fused
-        return _metadata_fallback(self.store.search_chunks(metadata_filter, limit=limit))
+        return _metadata_fallback(self.store.search_chunks(metadata_filter, limit=final_limit))
 
     def _search_matchup_context(self, query: str, limit: int) -> list[dict[str, Any]]:
         parsed = parse_question(query, resolver=self.store.champion_alias_resolver())
@@ -213,28 +222,36 @@ class HybridRetriever:
         return roles
 
     def _ranked_search(self, query: str, filters: dict[str, str], limit: int) -> list[dict[str, Any]]:
-        bm25_results = self.bm25.search(query, filters=filters, limit=limit)
+        final_limit = max(1, limit)
+        candidate_limit = max(self.candidate_limit, final_limit)
+        bm25_results = self.bm25.search(query, filters=filters, limit=candidate_limit)
         vector_results = [
             chunk.to_dict()
-            for chunk in self.vector_index.search(query, filters=filters, limit=limit)
+            for chunk in self.vector_index.search(query, filters=filters, limit=candidate_limit)
         ]
-        return _fuse_results([("bm25", bm25_results, 0.55), ("vector", vector_results, 0.45)], limit=limit)
+        return _fuse_results(
+            [("bm25", bm25_results, self.bm25_weight), ("vector", vector_results, self.vector_weight)],
+            limit=final_limit,
+            rrf_k=self.rrf_k,
+        )
 
     def latest_metadata(self) -> dict[str, str] | None:
         snapshot = self.store.latest_snapshot()
         return snapshot_metadata(snapshot) if snapshot else None
 
 
-def _fuse_results(result_sets: list[tuple[str, list[dict[str, Any]], float]], limit: int) -> list[dict[str, Any]]:
+def _fuse_results(
+    result_sets: list[tuple[str, list[dict[str, Any]], float]],
+    limit: int,
+    rrf_k: int = DEFAULT_RAG_RRF_K,
+) -> list[dict[str, Any]]:
     fused: dict[str, dict[str, Any]] = {}
     for source, results, weight in result_sets:
-        max_score = max((float(result.get("metadata", {}).get("score", 0.0)) for result in results), default=0.0)
-        for rank, result in enumerate(results):
+        if weight <= 0:
+            continue
+        for rank, result in enumerate(results, start=1):
             metadata = dict(result.get("metadata", {}))
-            raw_score = float(metadata.get("score", 0.0))
-            normalized = raw_score / max_score if max_score else 0.0
-            rank_bonus = 1 / (rank + 1)
-            weighted_score = weight * normalized + 0.1 * rank_bonus
+            weighted_score = weight / (max(1, rrf_k) + rank)
             existing = fused.get(result["id"])
             if existing is None:
                 payload = {**result, "metadata": metadata}

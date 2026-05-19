@@ -120,3 +120,70 @@ def test_opgg_data_source_defaults_to_mcp(tmp_path, monkeypatch):
     settings = Settings.from_env()
 
     assert settings.opgg_data_source == "mcp"
+
+
+def test_agent_tool_call_limit_defaults_to_five_and_can_be_configured(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.delenv("LOL_AGENT_ENV_FILE", raising=False)
+    monkeypatch.delenv("AGENT_MAX_TOOL_CALLS_PER_TOOL", raising=False)
+    (tmp_path / ".env").write_text("", encoding="utf-8")
+
+    assert Settings.from_env().agent_max_tool_calls_per_tool == 5
+
+    (tmp_path / ".env").write_text("AGENT_MAX_TOOL_CALLS_PER_TOOL=3\n", encoding="utf-8")
+
+    assert Settings.from_env().agent_max_tool_calls_per_tool == 3
+
+
+def test_opgg_max_roles_per_champion_defaults_to_two_and_can_be_configured(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.delenv("LOL_AGENT_ENV_FILE", raising=False)
+    monkeypatch.delenv("OPGG_MAX_ROLES_PER_CHAMPION", raising=False)
+    (tmp_path / ".env").write_text("", encoding="utf-8")
+
+    assert Settings.from_env().opgg_max_roles_per_champion == 2
+
+    (tmp_path / ".env").write_text("OPGG_MAX_ROLES_PER_CHAMPION=3\n", encoding="utf-8")
+
+    assert Settings.from_env().opgg_max_roles_per_champion == 3
+
+
+def test_rag_retrieval_settings_default_and_can_be_configured(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.delenv("LOL_AGENT_ENV_FILE", raising=False)
+    for key in [
+        "RAG_CANDIDATE_LIMIT",
+        "RAG_FINAL_LIMIT",
+        "RAG_RRF_K",
+        "RAG_BM25_WEIGHT",
+        "RAG_VECTOR_WEIGHT",
+    ]:
+        monkeypatch.delenv(key, raising=False)
+    (tmp_path / ".env").write_text("", encoding="utf-8")
+
+    defaults = Settings.from_env()
+    assert defaults.rag_candidate_limit == 30
+    assert defaults.rag_final_limit == 8
+    assert defaults.rag_rrf_k == 60
+    assert defaults.rag_bm25_weight == 1.0
+    assert defaults.rag_vector_weight == 1.0
+
+    (tmp_path / ".env").write_text(
+        "\n".join(
+            [
+                "RAG_CANDIDATE_LIMIT=42",
+                "RAG_FINAL_LIMIT=12",
+                "RAG_RRF_K=25",
+                "RAG_BM25_WEIGHT=1.2",
+                "RAG_VECTOR_WEIGHT=0.8",
+            ]
+        ),
+        encoding="utf-8",
+    )
+
+    configured = Settings.from_env()
+    assert configured.rag_candidate_limit == 42
+    assert configured.rag_final_limit == 12
+    assert configured.rag_rrf_k == 25
+    assert configured.rag_bm25_weight == 1.2
+    assert configured.rag_vector_weight == 0.8

@@ -3,7 +3,7 @@ from __future__ import annotations
 from collections.abc import Iterable
 
 from config import Settings
-from ingestion.models import Champion, normalize_role
+from ingestion.models import normalize_role
 
 
 POPULAR_TARGETS: list[tuple[str, str]] = [
@@ -46,11 +46,11 @@ def resolve_opgg_targets(
     settings: Settings,
     mode: str | None = None,
     limit: int | None = None,
-    champions: Iterable[Champion] | None = None,
+    champion_ids: Iterable[str] | None = None,
 ) -> list[tuple[str, str]]:
     selected_mode = (mode or settings.opgg_refresh_mode or "manual").lower()
-    max_targets = limit if limit is not None else settings.opgg_max_targets
-    if max_targets <= 0:
+    max_targets = limit if limit is not None else (None if selected_mode == "all" else settings.opgg_max_targets)
+    if max_targets is not None and max_targets <= 0:
         return []
 
     if selected_mode == "manual":
@@ -58,15 +58,16 @@ def resolve_opgg_targets(
     elif selected_mode in {"popular", "conservative"}:
         targets = POPULAR_TARGETS
     elif selected_mode == "all":
-        targets = _all_targets(champions or [])
+        targets = _all_targets(champion_ids or [])
     else:
         raise ValueError("OP.GG refresh mode must be one of: manual, popular, all")
 
-    return _dedupe([(champion, normalize_role(role) or role) for champion, role in targets])[:max_targets]
+    deduped = _dedupe([(champion, normalize_role(role) or role) for champion, role in targets])
+    return deduped[:max_targets] if max_targets is not None else deduped
 
 
-def _all_targets(champions: Iterable[Champion]) -> list[tuple[str, str]]:
-    return [(champion.name, role) for champion in champions for role in ROLES]
+def _all_targets(champion_ids: Iterable[str]) -> list[tuple[str, str]]:
+    return [(champion_id, role) for champion_id in champion_ids for role in ROLES]
 
 
 def _dedupe(targets: list[tuple[str, str]]) -> list[tuple[str, str]]:

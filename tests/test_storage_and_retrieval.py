@@ -3,18 +3,10 @@ from datetime import UTC, datetime
 import pytest
 from langchain_core.embeddings import Embeddings
 
-from ingestion.models import (
-    Build,
-    Champion,
-    ChampionSnapshot,
-    ChampionStats,
-    Matchup,
-    RuneSet,
-    SkillOrder,
-)
-from ingestion.chunker import build_chunks_for_snapshot
+from ingestion.models import Build, ChampionAbility, ChampionDetail, ChampionSnapshot, ChampionStats, Item, Matchup, RuneSet, SkillOrder
+from ingestion.chunker import build_chunks_for_champion_detail, build_chunks_for_item, build_chunks_for_snapshot
 from rag.answerer import Answerer
-from retrieval.hybrid import HybridRetriever
+from retrieval.hybrid import HybridRetriever, _fuse_results
 from retrieval.bm25 import BM25Retriever
 from retrieval.entity_aliases import EntityAlias
 from storage.sqlite_store import SQLiteStore
@@ -59,7 +51,6 @@ def test_store_upserts_snapshot_and_retriever_prefers_structured_stats(tmp_path)
     store = SQLiteStore(db)
     index = LocalVectorIndex(index_path)
     store.initialize()
-    store.upsert_champions([Champion(id="Ahri", key="103", name="Ahri", title="the Nine-Tailed Fox", tags=["Mage"], blurb="Mage.", patch="14.10.1")])
     store.upsert_snapshot(_snapshot())
     store.upsert_chunks(index.upsert_chunks_from_snapshot(_snapshot()))
 
@@ -95,7 +86,7 @@ def test_chinese_build_question_uses_structured_sqlite_snapshot(tmp_path):
     assert result["builds"][0]["items"] == ["Stridebreaker", "Phantom Dancer", "Dead Man's Plate"]
 
 
-def test_chinese_build_search_applies_champion_role_and_build_filters(tmp_path):
+def test_chinese_build_search_ranks_relevant_build_chunks_without_parser_filters(tmp_path):
     store = SQLiteStore(tmp_path / "lol.db")
     index = LocalVectorIndex(tmp_path / "vectors.json")
     store.initialize()
@@ -107,13 +98,13 @@ def test_chinese_build_search_applies_champion_role_and_build_filters(tmp_path):
     results = HybridRetriever(store, index).search("上单盖伦出什么？", limit=3)
 
     assert results
-    assert {result["metadata"]["champion"] for result in results} == {"盖伦"}
-    assert {result["metadata"]["champion_id"] for result in results} == {"Garen"}
-    assert {result["metadata"]["role"] for result in results} == {"top"}
-    assert {result["metadata"]["section"] for result in results} == {"build"}
+    assert results[0]["metadata"]["champion"] == "盖伦"
+    assert results[0]["metadata"]["champion_id"] == "Garen"
+    assert results[0]["metadata"]["role"] == "top"
+    assert results[0]["metadata"]["section"] == "build"
 
 
-def test_chinese_matchup_search_filters_opponent_id(tmp_path):
+def test_chinese_matchup_search_ranks_named_opponent_without_parser_filters(tmp_path):
     store = SQLiteStore(tmp_path / "lol.db")
     index = LocalVectorIndex(tmp_path / "vectors.json")
     store.initialize()
@@ -142,7 +133,6 @@ def test_chinese_matchup_search_filters_opponent_id(tmp_path):
 
     results = HybridRetriever(store, index).search("盖伦上单打菲奥娜怎么样？", limit=3)
 
-    assert len(results) == 1
     assert results[0]["metadata"]["opponent"] == "菲奥娜"
     assert results[0]["metadata"]["opponent_id"] == "Fiora"
     assert "贾克斯" not in results[0]["text"]
@@ -294,7 +284,6 @@ def test_chinese_build_search_scores_chinese_chunks(tmp_path):
 
     results = HybridRetriever(store, index).search("上单盖伦出什么？", limit=3)
 
-    assert len(results) == 1
     assert results[0]["metadata"]["champion_id"] == "Garen"
     assert results[0]["metadata"]["section"] == "build"
     assert results[0]["metadata"]["retrieval"] == "bm25"
@@ -321,10 +310,9 @@ def test_chinese_build_search_uses_metadata_fallback_when_rankers_miss(tmp_path)
 
     results = retriever.search("上单盖伦出什么？", limit=3)
 
-    assert len(results) == 1
-    assert results[0]["metadata"]["champion_id"] == "Garen"
-    assert results[0]["metadata"]["section"] == "build"
-    assert results[0]["metadata"]["retrieval"] == "metadata"
+    assert {result["metadata"]["champion_id"] for result in results} == {"Garen"}
+    assert "build" in {result["metadata"]["section"] for result in results}
+    assert all(result["metadata"]["retrieval"] == "metadata" for result in results)
 
 
 def test_answerer_includes_patch_source_and_freshness(tmp_path):
@@ -385,11 +373,39 @@ def test_hybrid_retriever_fuses_bm25_vector_and_graph_expansion(tmp_path):
     retriever = HybridRetriever(store, index)
     results = retriever.search("Ahri build into Syndra", filters={"role": "mid"}, limit=5)
 
-    retrieval_sources = {chunk["metadata"].get("retrieval") for chunk in results}
+    retrieval_sources = {
+        source
+        for chunk in results
+        for source in chunk["metadata"].get("retrieval_sources", [chunk["metadata"].get("retrieval")])
+    }
     assert "bm25" in retrieval_sources
     assert "vector" in retrieval_sources
     assert len({chunk["id"] for chunk in results}) == len(results)
     assert all("score" in chunk["metadata"] for chunk in results)
+
+
+def test_fuse_results_uses_weighted_rrf_rank_instead_of_raw_score():
+    bm25_results = [
+        {"id": "bm25-high-raw", "text": "bm25 only", "metadata": {"score": 1000.0}},
+        {"id": "shared", "text": "shared", "metadata": {"score": 1.0}},
+    ]
+    vector_results = [
+        {"id": "shared", "text": "shared", "metadata": {"score": 0.01}},
+        {"id": "vector-only", "text": "vector only", "metadata": {"score": 0.5}},
+    ]
+
+    results = _fuse_results(
+        [("bm25", bm25_results, 1.0), ("vector", vector_results, 1.0)],
+        limit=3,
+        rrf_k=10,
+    )
+
+    assert [result["id"] for result in results] == ["shared", "bm25-high-raw", "vector-only"]
+    assert results[0]["metadata"]["retrieval_sources"] == ["bm25", "vector"]
+    assert results[0]["metadata"]["retrieval"] == "vector"
+    assert results[0]["metadata"]["score"] == pytest.approx(1 / 12 + 1 / 11)
+    assert results[1]["metadata"]["score"] == pytest.approx(1 / 11)
+    assert results[2]["metadata"]["score"] == pytest.approx(1 / 12)
 
 
 def test_vector_index_uses_chroma_when_embeddings_are_configured(tmp_path):
@@ -491,7 +507,6 @@ def test_champion_display_name_prefers_datadragon_official_name_over_short_overl
 def test_store_normalizes_opgg_names_to_datadragon_ids_for_display_names(tmp_path):
     store = SQLiteStore(tmp_path / "lol.db")
     store.initialize()
-    store.upsert_champions([Champion(id="MissFortune", key="21", name="Miss Fortune", title="", tags=[], blurb="", patch="16.10")])
     store.upsert_entity_aliases(
         [
             EntityAlias(entity_type="champion", alias="厄运小姐", canonical_id="MissFortune", locale="zh_CN", source="datadragon"),
@@ -520,7 +535,6 @@ def test_store_initialize_merges_duplicate_rows_after_canonical_display_backfill
     db = tmp_path / "lol.db"
     store = SQLiteStore(db)
     store.initialize()
-    store.upsert_champions([Champion(id="MissFortune", key="21", name="Miss Fortune", title="", tags=[], blurb="", patch="16.10")])
     store.upsert_entity_aliases(
         [EntityAlias(entity_type="champion", alias="厄运小姐", canonical_id="MissFortune", locale="zh_CN", source="datadragon")]
     )
@@ -612,6 +626,54 @@ def test_store_initialize_removes_existing_non_chinese_aliases(tmp_path):
     assert store.champion_alias_resolver().resolve("Garen") is None
 
 
+def test_store_initialize_drops_legacy_champions_table(tmp_path):
+    db = tmp_path / "lol.db"
+    store = SQLiteStore(db)
+    with store.connect() as conn:
+        conn.execute("CREATE TABLE champions (id TEXT PRIMARY KEY)")
+        conn.execute("INSERT INTO champions (id) VALUES ('Ahri')")
+
+    store.initialize()
+
+    with store.connect() as conn:
+        table = conn.execute("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'champions'").fetchone()
+    assert table is None
+
+
+def test_store_lists_unique_alias_champion_ids(tmp_path):
+    store = SQLiteStore(tmp_path / "lol.db")
+    store.initialize()
+    store.upsert_entity_aliases(
+        [
+            EntityAlias(entity_type="champion", alias="厄运小姐", canonical_id="MissFortune", locale="zh_CN", source="datadragon"),
+            EntityAlias(entity_type="champion", alias="赏金猎人", canonical_id="MissFortune", locale="zh_CN", source="datadragon"),
+            EntityAlias(entity_type="champion", alias="盖伦", canonical_id="Garen", locale="zh_CN", source="datadragon"),
+        ]
+    )
+
+    assert store.list_alias_champion_ids() == ["Garen", "MissFortune"]
+
+
+def test_store_canonical_id_uses_alias_internal_alias_and_snapshot_ids(tmp_path):
+    store = SQLiteStore(tmp_path / "lol.db")
+    store.initialize()
+    store.upsert_entity_aliases([EntityAlias(entity_type="champion", alias="厄运小姐", canonical_id="MissFortune", locale="zh_CN", source="datadragon")])
+    store.upsert_snapshot(
+        ChampionSnapshot(
+            patch="16.10",
+            region="global",
+            tier="emerald_plus",
+            champion="Velkoz",
+            role="mid",
+            fetched_at=datetime(2026, 5, 14, 7, 0, tzinfo=UTC),
+        )
+    )
+
+    assert store.canonical_champion_id("厄运小姐") == "MissFortune"
+    assert store.canonical_champion_id("Miss Fortune") == "MissFortune"
+    assert store.canonical_champion_id("Vel'Koz") == "Velkoz"
+
+
 def test_store_canonicalizes_snapshot_champion_id_and_alias_queries(tmp_path):
     store = SQLiteStore(tmp_path / "lol.db")
     store.initialize()
@@ -662,4 +724,65 @@ def test_chunks_include_canonical_id_and_bilingual_entity_text():
     assert build_chunk.metadata["champion"] == "盖伦"
     assert build_chunk.metadata["champion_label"] == "盖伦"
     assert build_chunk.metadata["role_label"] == "上单"
-    assert "盖伦 上单 推荐出装" in build_chunk.text
+    assert "盖伦 / Garen 上单 出什么装备参考，推荐出装" in build_chunk.text
+
+
+def test_hybrid_search_finds_datadragon_champion_ability_chunks_without_parser_filters(tmp_path):
+    store = SQLiteStore(tmp_path / "lol.db")
+    index = LocalVectorIndex(tmp_path / "vectors.json")
+    store.initialize()
+    detail = ChampionDetail(
+        id="Ahri",
+        key="103",
+        name="Ahri",
+        title="Nine-Tailed Fox",
+        tags=["Mage"],
+        blurb="Ahri blurb.",
+        lore="Ahri lore.",
+        ally_tips=[],
+        enemy_tips=[],
+        passive=ChampionAbility(key="P", name="Essence Theft", description="Passive text."),
+        abilities=[ChampionAbility(key="E", name="Charm", description="Charms an enemy.")],
+        patch="16.10.1",
+        locale="en_US",
+    )
+    chunks = build_chunks_for_champion_detail(detail)
+    store.upsert_chunks(chunks)
+    index.upsert(chunks)
+
+    results = HybridRetriever(store, index).search("Ahri Charm ability", limit=2)
+
+    assert results[0]["metadata"]["source_type"] == "datadragon_champion"
+    assert results[0]["metadata"]["section"] == "ability"
+    assert "Charm" in results[0]["text"]
+
+
+def test_hybrid_search_finds_datadragon_item_chunks_without_parser_filters(tmp_path):
+    store = SQLiteStore(tmp_path / "lol.db")
+    index = LocalVectorIndex(tmp_path / "vectors.json")
+    store.initialize()
+    item = Item(
+        id="1001",
+        name="Boots",
+        description="Move faster.",
+        plaintext="Move faster.",
+        gold_base=300,
+        gold_total=300,
+        gold_sell=210,
+        purchasable=True,
+        tags=["Boots"],
+        maps={"11": True},
+        from_items=[],
+        into_items=["3006"],
+        patch="16.10.1",
+        locale="en_US",
+    )
+    chunks = build_chunks_for_item(item)
+    store.upsert_chunks(chunks)
+    index.upsert(chunks)
+
+    results = HybridRetriever(store, index).search("Boots move speed item", limit=2)
+
+    assert results[0]["metadata"]["source_type"] == "datadragon_item"
+    assert results[0]["metadata"]["section"] == "item"
+    assert "Boots" in results[0]["text"]

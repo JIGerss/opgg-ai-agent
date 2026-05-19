@@ -1,10 +1,12 @@
 from __future__ import annotations
 
+import html
+import re
 from typing import Any
 
 import httpx
 
-from .models import Champion
+from .models import Champion, ChampionAbility, ChampionDetail, Item
 from retrieval.entity_aliases import EntityAlias
 
 
@@ -32,6 +34,72 @@ class DataDragonAdapter:
                 )
             )
         return sorted(champions, key=lambda champion: champion.id)
+
+    @staticmethod
+    def parse_champion_details(payload: dict[str, Any], locale: str = "zh_CN") -> list[ChampionDetail]:
+        patch = str(payload["version"])
+        details: list[ChampionDetail] = []
+        for raw in payload.get("data", {}).values():
+            spells = list(raw.get("spells", []))
+            passive = raw.get("passive") or {}
+            details.append(
+                ChampionDetail(
+                    id=str(raw["id"]),
+                    key=str(raw["key"]),
+                    name=str(raw["name"]),
+                    title=str(raw.get("title", "")),
+                    tags=list(raw.get("tags", [])),
+                    blurb=_clean_text(raw.get("blurb", "")),
+                    lore=_clean_text(raw.get("lore", "")),
+                    ally_tips=[_clean_text(tip) for tip in raw.get("allytips", []) if str(tip).strip()],
+                    enemy_tips=[_clean_text(tip) for tip in raw.get("enemytips", []) if str(tip).strip()],
+                    passive=ChampionAbility(
+                        key="P",
+                        name=str(passive.get("name", "")),
+                        description=_clean_text(passive.get("description", "")),
+                    ),
+                    abilities=[
+                        ChampionAbility(
+                            key=key,
+                            name=str(spell.get("name", "")),
+                            description=_clean_text(spell.get("description", "")),
+                        )
+                        for key, spell in zip(["Q", "W", "E", "R"], spells, strict=False)
+                    ],
+                    patch=patch,
+                    locale=locale,
+                )
+            )
+        return sorted(details, key=lambda detail: detail.id)
+
+    @staticmethod
+    def parse_items(payload: dict[str, Any], locale: str = "zh_CN") -> list[Item]:
+        patch = str(payload["version"])
+        items: list[Item] = []
+        for item_id, raw in payload.get("data", {}).items():
+            name = str(raw.get("name", "")).strip()
+            if not name:
+                continue
+            gold = raw.get("gold") or {}
+            items.append(
+                Item(
+                    id=str(item_id),
+                    name=name,
+                    description=_clean_text(raw.get("description", "")),
+                    plaintext=_clean_text(raw.get("plaintext", "")),
+                    gold_base=int(gold.get("base") or 0),
+                    gold_total=int(gold.get("total") or 0),
+                    gold_sell=int(gold.get("sell") or 0),
+                    purchasable=bool(gold.get("purchasable", False)),
+                    tags=[str(tag) for tag in raw.get("tags", [])],
+                    maps={str(key): bool(value) for key, value in (raw.get("maps") or {}).items()},
+                    from_items=[str(value) for value in raw.get("from", [])],
+                    into_items=[str(value) for value in raw.get("into", [])],
+                    patch=patch,
+                    locale=locale,
+                )
+            )
+        return sorted(items, key=lambda item: item.id)
 
     @staticmethod
     def build_champion_aliases(champions_by_locale: dict[str, list[Champion]]) -> list[EntityAlias]:
@@ -72,6 +140,24 @@ class DataDragonAdapter:
         response.raise_for_status()
         return self.parse_champions(response.json())
 
+    def fetch_champion_details(self, patch: str | None = None, locale: str = "zh_CN") -> list[ChampionDetail]:
+        version = patch or self.fetch_versions()[0]
+        champions = self.fetch_champions(patch=version, locale=locale)
+        details: list[ChampionDetail] = []
+        for champion in champions:
+            url = f"{self.base_url}/cdn/{version}/data/{locale}/champion/{champion.id}.json"
+            response = httpx.get(url, timeout=20)
+            response.raise_for_status()
+            details.extend(self.parse_champion_details(response.json(), locale=locale))
+        return sorted(details, key=lambda detail: detail.id)
+
+    def fetch_items(self, patch: str | None = None, locale: str = "zh_CN") -> list[Item]:
+        version = patch or self.fetch_versions()[0]
+        url = f"{self.base_url}/cdn/{version}/data/{locale}/item.json"
+        response = httpx.get(url, timeout=20)
+        response.raise_for_status()
+        return self.parse_items(response.json(), locale=locale)
+
     def fetch_champions_by_locale(self, locales: list[str] | tuple[str, ...], patch: str | None = None) -> dict[str, list[Champion]]:
         version = patch or self.fetch_versions()[0]
         return {locale: self.fetch_champions(patch=version, locale=locale) for locale in locales}
@@ -79,3 +165,10 @@ class DataDragonAdapter:
 
 def _contains_cjk(value: str) -> bool:
     return any("\u4e00" <= char <= "\u9fff" for char in value)
+
+
+def _clean_text(value: Any) -> str:
+    text = html.unescape(str(value or ""))
+    text = re.sub(r"<br\s*/?>", " ", text, flags=re.IGNORECASE)
+    text = re.sub(r"<[^>]+>", "", text)
+    return re.sub(r"\s+", " ", text).strip()
