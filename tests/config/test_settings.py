@@ -59,7 +59,7 @@ def test_settings_can_load_project_root_dotenv_when_started_outside_repo(tmp_pat
     monkeypatch.delenv("OPENAI_EMBEDDING_MODEL", raising=False)
 
     settings = Settings.from_env()
-    project_root = Path(__file__).resolve().parents[1]
+    project_root = Path(__file__).resolve().parents[2]
 
     assert settings.sqlite_path == project_root / "data/lol_meta.db"
     assert settings.vector_index_path == project_root / "data/vector_index.json"
@@ -157,6 +157,10 @@ def test_rag_retrieval_settings_default_and_can_be_configured(tmp_path, monkeypa
         "RAG_RRF_K",
         "RAG_BM25_WEIGHT",
         "RAG_VECTOR_WEIGHT",
+        "RAG_RERANK_BASE_URL",
+        "RAG_RERANK_MODEL",
+        "RAG_RERANK_TOP_N",
+        "RAG_RERANK_TIMEOUT_SECONDS",
     ]:
         monkeypatch.delenv(key, raising=False)
     (tmp_path / ".env").write_text("", encoding="utf-8")
@@ -167,6 +171,10 @@ def test_rag_retrieval_settings_default_and_can_be_configured(tmp_path, monkeypa
     assert defaults.rag_rrf_k == 60
     assert defaults.rag_bm25_weight == 1.0
     assert defaults.rag_vector_weight == 1.0
+    assert defaults.rag_rerank_base_url is None
+    assert defaults.rag_rerank_model is None
+    assert defaults.rag_rerank_top_n == defaults.rag_final_limit
+    assert defaults.rag_rerank_timeout_seconds == 10.0
 
     (tmp_path / ".env").write_text(
         "\n".join(
@@ -176,6 +184,10 @@ def test_rag_retrieval_settings_default_and_can_be_configured(tmp_path, monkeypa
                 "RAG_RRF_K=25",
                 "RAG_BM25_WEIGHT=1.2",
                 "RAG_VECTOR_WEIGHT=0.8",
+                "RAG_RERANK_BASE_URL=http://127.0.0.1:8001/v1",
+                "RAG_RERANK_MODEL=BAAI/bge-reranker-v2-m3",
+                "RAG_RERANK_TOP_N=6",
+                "RAG_RERANK_TIMEOUT_SECONDS=2.5",
             ]
         ),
         encoding="utf-8",
@@ -187,3 +199,7 @@ def test_rag_retrieval_settings_default_and_can_be_configured(tmp_path, monkeypa
     assert configured.rag_rrf_k == 25
     assert configured.rag_bm25_weight == 1.2
     assert configured.rag_vector_weight == 0.8
+    assert configured.rag_rerank_base_url == "http://127.0.0.1:8001/v1"
+    assert configured.rag_rerank_model == "BAAI/bge-reranker-v2-m3"
+    assert configured.rag_rerank_top_n == 6
+    assert configured.rag_rerank_timeout_seconds == 2.5

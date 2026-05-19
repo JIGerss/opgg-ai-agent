@@ -27,8 +27,13 @@ class LocalVectorIndex:
         self.embeddings = embeddings
         self._chroma = None
 
-    def upsert_chunks_from_snapshot(self, snapshot: ChampionSnapshot, champion_label: str | None = None) -> list[DocumentChunk]:
-        chunks = build_chunks_for_snapshot(snapshot, champion_label=champion_label)
+    def upsert_chunks_from_snapshot(
+        self,
+        snapshot: ChampionSnapshot,
+        champion_label: str | None = None,
+        aliases: list[str] | None = None,
+    ) -> list[DocumentChunk]:
+        chunks = build_chunks_for_snapshot(snapshot, champion_label=champion_label, aliases=aliases)
         self.upsert(chunks)
         return chunks
 

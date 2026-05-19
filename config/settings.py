@@ -39,6 +39,10 @@ class Settings:
     rag_rrf_k: int = 60
     rag_bm25_weight: float = 1.0
     rag_vector_weight: float = 1.0
+    rag_rerank_base_url: str | None = None
+    rag_rerank_model: str | None = None
+    rag_rerank_top_n: int = 8
+    rag_rerank_timeout_seconds: float = 10.0
 
     @classmethod
     def from_env(cls) -> "Settings":
@@ -46,6 +50,7 @@ class Settings:
         dotenv_base = dotenv_path.parent
         config = _merged_env(dotenv_path)
         data_dir = _path_from_config(config, "LOL_AGENT_DATA_DIR", "data", dotenv_base)
+        rag_final_limit = _parse_int(config.get("RAG_FINAL_LIMIT"), cls.rag_final_limit)
         return cls(
             data_dir=data_dir,
             sqlite_path=_path_from_config(config, "LOL_AGENT_SQLITE_PATH", data_dir / "lol_meta.db", dotenv_base),
@@ -76,10 +81,17 @@ class Settings:
             openai_embedding_model=config.get("OPENAI_EMBEDDING_MODEL"),
             agent_max_tool_calls_per_tool=_parse_int(config.get("AGENT_MAX_TOOL_CALLS_PER_TOOL"), cls.agent_max_tool_calls_per_tool),
             rag_candidate_limit=_parse_int(config.get("RAG_CANDIDATE_LIMIT"), cls.rag_candidate_limit),
-            rag_final_limit=_parse_int(config.get("RAG_FINAL_LIMIT"), cls.rag_final_limit),
+            rag_final_limit=rag_final_limit,
             rag_rrf_k=_parse_int(config.get("RAG_RRF_K"), cls.rag_rrf_k),
             rag_bm25_weight=_parse_float(config.get("RAG_BM25_WEIGHT"), cls.rag_bm25_weight),
             rag_vector_weight=_parse_float(config.get("RAG_VECTOR_WEIGHT"), cls.rag_vector_weight),
+            rag_rerank_base_url=config.get("RAG_RERANK_BASE_URL") or cls.rag_rerank_base_url,
+            rag_rerank_model=config.get("RAG_RERANK_MODEL") or cls.rag_rerank_model,
+            rag_rerank_top_n=_parse_int(config.get("RAG_RERANK_TOP_N"), rag_final_limit),
+            rag_rerank_timeout_seconds=_parse_float(
+                config.get("RAG_RERANK_TIMEOUT_SECONDS"),
+                cls.rag_rerank_timeout_seconds,
+            ),
         )
 
 

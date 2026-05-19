@@ -40,6 +40,10 @@ Optional environment variables:
 - `RAG_RRF_K`: Reciprocal Rank Fusion smoothing constant. Larger values reduce the gap between adjacent ranks. Default `60`.
 - `RAG_BM25_WEIGHT`: BM25 contribution weight in RRF fusion. Default `1.0`.
 - `RAG_VECTOR_WEIGHT`: vector-search contribution weight in RRF fusion. Default `1.0`.
+- `RAG_RERANK_BASE_URL`: optional OpenAI/vLLM-compatible rerank API base URL, for example `http://127.0.0.1:8001/v1`. Leave unset to use RRF ordering only.
+- `RAG_RERANK_MODEL`: optional reranker model name, for example `BAAI/bge-reranker-v2-m3`. Reranking is enabled only when both base URL and model are set.
+- `RAG_RERANK_TOP_N`: number of fused candidates requested from the reranker. Defaults to `RAG_FINAL_LIMIT`.
+- `RAG_RERANK_TIMEOUT_SECONDS`: HTTP timeout for the local reranker. Default `10`.
 
 The project automatically loads `.env` from the project root. Real process environment variables take precedence over values in `.env`.
 
@@ -129,6 +133,21 @@ OPENAI_EMBEDDING_API_KEY=dummy
 ```
 
 After OP.GG data is refreshed, run `/rebuild-index` in the TUI or call the `rebuild_vector_index()` MCP tool to populate Chroma with BGE-M3 vectors.
+
+## BGE Reranker vLLM Service
+
+Hybrid retrieval can optionally rerank the BM25 + Chroma RRF candidate pool through a local vLLM/OpenAI-style `/v1/rerank` endpoint. If the reranker is not configured or the HTTP call fails, search silently falls back to the original RRF order.
+
+Example `.env`:
+
+```env
+RAG_RERANK_BASE_URL=http://127.0.0.1:8001/v1
+RAG_RERANK_MODEL=BAAI/bge-reranker-v2-m3
+RAG_RERANK_TOP_N=8
+RAG_RERANK_TIMEOUT_SECONDS=10
+```
+
+The request body uses `model`, `query`, `documents`, and `top_n`; responses are read from `results[].index` and `results[].relevance_score`.
 
 ## Tools
 

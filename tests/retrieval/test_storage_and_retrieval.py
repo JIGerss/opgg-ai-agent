@@ -3,7 +3,7 @@ from datetime import UTC, datetime
 import pytest
 from langchain_core.embeddings import Embeddings
 
-from ingestion.models import Build, ChampionAbility, ChampionDetail, ChampionSnapshot, ChampionStats, Item, Matchup, RuneSet, SkillOrder
+from ingestion.models import Build, ChampionAbility, ChampionDetail, ChampionSnapshot, ChampionStats, DocumentChunk, Item, Matchup, RuneSet, SkillOrder
 from ingestion.chunker import build_chunks_for_champion_detail, build_chunks_for_item, build_chunks_for_snapshot
 from rag.answerer import Answerer
 from retrieval.hybrid import HybridRetriever, _fuse_results
@@ -348,6 +348,25 @@ def test_bm25_retriever_scores_and_filters_sqlite_chunks(tmp_path):
     assert results[0]["metadata"]["score"] > 0
 
 
+def test_bm25_retriever_scans_chunks_beyond_first_thousand_rows(tmp_path):
+    store = SQLiteStore(tmp_path / "lol.db")
+    store.initialize()
+    filler_chunks = [
+        DocumentChunk(id=f"filler:{index}", text=f"unrelated filler chunk {index}", metadata={"section": "filler"})
+        for index in range(1000)
+    ]
+    target = DocumentChunk(
+        id="16.10:Ezreal:bot:build:0",
+        text="探险家 / Ezreal / 伊泽瑞尔 下路 出装 推荐 女神之泪 三相之力 魔切",
+        metadata={"champion_id": "Ezreal", "section": "build", "role": "bot"},
+    )
+    store.upsert_chunks([*filler_chunks, target])
+
+    results = BM25Retriever(store).search("伊泽瑞尔 下路 出装", limit=1)
+
+    assert results[0]["id"] == "16.10:Ezreal:bot:build:0"
+
+
 def test_chunks_use_chinese_user_facing_text():
     chunks = build_chunks_for_snapshot(_snapshot(), champion_label="阿狸")
     by_section = {chunk.metadata["section"]: chunk.text for chunk in chunks}
@@ -361,7 +380,7 @@ def test_chunks_use_chinese_user_facing_text():
     assert "对线 Syndra" in by_section["matchup"]
 
 
-def test_hybrid_retriever_fuses_bm25_vector_and_graph_expansion(tmp_path):
+def test_hybrid_retriever_fuses_bm25_and_vector_results(tmp_path):
     store = SQLiteStore(tmp_path / "lol.db")
     index = LocalVectorIndex(tmp_path / "vectors.json")
     store.initialize()
@@ -406,6 +425,27 @@ def test_fuse_results_uses_weighted_rrf_rank_instead_of_raw_score():
     assert results[0]["metadata"]["score"] == pytest.approx(1 / 12 + 1 / 11)
     assert results[1]["metadata"]["score"] == pytest.approx(1 / 11)
     assert results[2]["metadata"]["score"] == pytest.approx(1 / 12)
+
+
+def test_hybrid_search_reranks_full_rrf_candidate_pool_before_final_limit(tmp_path):
+    store = SQLiteStore(tmp_path / "lol.db")
+    index = LocalVectorIndex(tmp_path / "vectors.json")
+    store.initialize()
+    reranker = PromotesBuildReranker()
+    retriever = HybridRetriever(store, index, candidate_limit=2, reranker=reranker)
+    retriever.bm25.search = lambda *args, **kwargs: [
+        {"id": "skill", "text": "Ahri Charm ability description", "metadata": {"section": "skills"}},
+        {"id": "build", "text": "Ahri should build Malignance first item", "metadata": {"section": "build"}},
+    ]
+
+    results = retriever.search("Ahri build", limit=1)
+
+    assert reranker.seen_ids == ["skill", "build"]
+    assert reranker.seen_top_n == 1
+    assert [result["id"] for result in results] == ["build"]
+    assert results[0]["metadata"]["rrf_score"] > 0
+    assert results[0]["metadata"]["rerank_score"] == 0.99
+    assert results[0]["metadata"]["score"] == 0.99
 
 
 def test_vector_index_uses_chroma_when_embeddings_are_configured(tmp_path):
@@ -471,6 +511,28 @@ class KeywordEmbeddings(Embeddings):
             float("syndra" in lower),
             float("electrocute" in lower),
         ]
+
+
+class PromotesBuildReranker:
+    def __init__(self) -> None:
+        self.seen_ids: list[str] = []
+        self.seen_top_n: int | None = None
+
+    @property
+    def is_enabled(self) -> bool:
+        return True
+
+    def rerank(self, query: str, chunks: list[dict], top_n: int) -> list[dict]:
+        self.seen_ids = [chunk["id"] for chunk in chunks]
+        self.seen_top_n = top_n
+        ranked = sorted(chunks, key=lambda chunk: chunk["metadata"].get("section") != "build")
+        results = []
+        for chunk in ranked[:top_n]:
+            payload = {**chunk, "metadata": dict(chunk["metadata"])}
+            payload["metadata"]["rerank_score"] = 0.99
+            payload["metadata"]["score"] = 0.99
+            results.append(payload)
+        return results
 
 
 def test_store_persists_entity_aliases_and_builds_champion_resolver(tmp_path):
@@ -637,6 +699,21 @@ def test_store_initialize_drops_legacy_champions_table(tmp_path):
 
     with store.connect() as conn:
         table = conn.execute("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'champions'").fetchone()
+    assert table is None
+
+
+def test_store_initialize_drops_legacy_graph_edges_table(tmp_path):
+    db = tmp_path / "lol.db"
+    store = SQLiteStore(db)
+    with store.connect() as conn:
+        conn.execute("CREATE TABLE graph_edges (source_id TEXT PRIMARY KEY)")
+        conn.execute("INSERT INTO graph_edges (source_id) VALUES ('Ahri')")
+
+    store.initialize()
+    store.upsert_snapshot(_snapshot())
+
+    with store.connect() as conn:
+        table = conn.execute("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'graph_edges'").fetchone()
     assert table is None
 
 

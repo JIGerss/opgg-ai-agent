@@ -3,7 +3,7 @@ from __future__ import annotations
 from datetime import UTC, datetime
 
 from config import Settings
-from ingestion.models import Champion, ChampionAbility, ChampionDetail, ChampionSnapshot, ChampionStats, Item
+from ingestion.models import Build, Champion, ChampionAbility, ChampionDetail, ChampionSnapshot, ChampionStats, Item
 from ingestion.opgg import OpggAdapter, OpggFallbackAdapter, OpggMcpAdapter, OpggWebBlockedError
 from ingestion.pipeline import RefreshPipeline
 from ingestion.targets import resolve_opgg_targets
@@ -233,6 +233,35 @@ def test_refresh_continues_with_existing_alias_targets_when_datadragon_fails(tmp
     assert result.opgg_targets == 5
     assert result.opgg_snapshots == 2
     assert "datadragon aliases:" in result.errors[0]
+
+
+def test_persist_opgg_snapshot_includes_datadragon_aliases_in_chunks(tmp_path):
+    store = SQLiteStore(tmp_path / "lol.db")
+    index = LocalVectorIndex(tmp_path / "vectors.json")
+    store.initialize()
+    store.upsert_entity_aliases(
+        [
+            EntityAlias(entity_type="champion", alias="\u4f0a\u6cfd\u745e\u5c14", canonical_id="Ezreal", locale="zh_CN", source="datadragon"),
+            EntityAlias(entity_type="champion", alias="\u63a2\u9669\u5bb6", canonical_id="Ezreal", locale="zh_CN", source="datadragon"),
+        ]
+    )
+    pipeline = RefreshPipeline(Settings(), store, index, riot=FailingRiotAdapter(), opgg=FakeOpggAdapter())
+
+    pipeline._persist_opgg_snapshot(
+        ChampionSnapshot(
+            patch="16.10",
+            region="global",
+            tier="emerald_plus",
+            champion="Ezreal",
+            role="bot",
+            fetched_at=datetime(2026, 5, 17, 13, 36, tzinfo=UTC),
+            builds=[Build(items=["\u5973\u795e\u4e4b\u6cea", "\u4e09\u76f8\u4e4b\u529b", "\u9b54\u5207"], win_rate=0.538, pick_rate=0.45)],
+        )
+    )
+
+    build_chunk = next(chunk for chunk in store.search_chunks(limit=100) if chunk.metadata["section"] == "build")
+    assert "\u4f0a\u6cfd\u745e\u5c14" in build_chunk.text
+    assert build_chunk.metadata["champion_aliases"] == "\u4f0a\u6cfd\u745e\u5c14, \u63a2\u9669\u5bb6"
 
 
 class FakeOpggAdapter:

@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from typing import Any
+from typing import Any, Protocol
 
 from ingestion.models import normalize_role, role_label
 from storage.sqlite_store import SQLiteStore, snapshot_metadata
@@ -17,6 +17,15 @@ DEFAULT_RAG_BM25_WEIGHT = 1.0
 DEFAULT_RAG_VECTOR_WEIGHT = 1.0
 
 
+class Reranker(Protocol):
+    @property
+    def is_enabled(self) -> bool:
+        ...
+
+    def rerank(self, query: str, chunks: list[dict[str, Any]], top_n: int) -> list[dict[str, Any]]:
+        ...
+
+
 class HybridRetriever:
     def __init__(
         self,
@@ -27,6 +36,8 @@ class HybridRetriever:
         rrf_k: int = DEFAULT_RAG_RRF_K,
         bm25_weight: float = DEFAULT_RAG_BM25_WEIGHT,
         vector_weight: float = DEFAULT_RAG_VECTOR_WEIGHT,
+        reranker: Reranker | None = None,
+        rerank_top_n: int | None = None,
     ) -> None:
         self.store = store
         self.vector_index = vector_index
@@ -36,6 +47,8 @@ class HybridRetriever:
         self.rrf_k = max(1, rrf_k)
         self.bm25_weight = max(0.0, bm25_weight)
         self.vector_weight = max(0.0, vector_weight)
+        self.reranker = reranker
+        self.rerank_top_n = max(1, rerank_top_n) if rerank_top_n is not None else None
 
     def answer_structured(self, question: str) -> dict[str, Any] | None:
         parsed = parse_question(question, resolver=self.store.champion_alias_resolver())
@@ -104,11 +117,11 @@ class HybridRetriever:
         ]
         fused = _fuse_results(
             [("bm25", bm25_results, self.bm25_weight), ("vector", vector_results, self.vector_weight)],
-            limit=final_limit,
+            limit=candidate_limit,
             rrf_k=self.rrf_k,
         )
         if fused:
-            return fused
+            return self._rerank_if_enabled(query, fused, final_limit)
         return _metadata_fallback(self.store.search_chunks(metadata_filter, limit=final_limit))
 
     def _search_matchup_context(self, query: str, limit: int) -> list[dict[str, Any]]:
@@ -239,6 +252,12 @@ class HybridRetriever:
         snapshot = self.store.latest_snapshot()
         return snapshot_metadata(snapshot) if snapshot else None
 
+    def _rerank_if_enabled(self, query: str, candidates: list[dict[str, Any]], final_limit: int) -> list[dict[str, Any]]:
+        if self.reranker is None or not self.reranker.is_enabled:
+            return candidates[:final_limit]
+        top_n = self.rerank_top_n or final_limit
+        return self.reranker.rerank(query, candidates, top_n=top_n)[:final_limit]
+
 
 def _fuse_results(
     result_sets: list[tuple[str, list[dict[str, Any]], float]],
@@ -258,6 +277,7 @@ def _fuse_results(
                 payload["metadata"]["retrieval"] = source
                 payload["metadata"]["retrieval_sources"] = [source]
                 payload["metadata"]["score"] = weighted_score
+                payload["metadata"]["rrf_score"] = weighted_score
                 payload["metadata"]["_best_source_score"] = weighted_score
                 fused[result["id"]] = payload
                 continue
@@ -268,6 +288,7 @@ def _fuse_results(
                 sources.append(source)
             existing_metadata["retrieval_sources"] = sources
             existing_metadata["score"] = float(existing_metadata.get("score", 0.0)) + weighted_score
+            existing_metadata["rrf_score"] = existing_metadata["score"]
             if weighted_score > float(existing_metadata.get("_best_source_score", -1.0)):
                 existing_metadata["retrieval"] = source
                 existing_metadata["_best_source_score"] = weighted_score

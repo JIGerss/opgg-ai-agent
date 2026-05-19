@@ -8,6 +8,9 @@ from typing import Any
 from storage.sqlite_store import SQLiteStore
 
 
+DEFAULT_BM25_CHUNK_SCAN_LIMIT = 100000
+
+
 class BM25Retriever:
     def __init__(self, store: SQLiteStore, k1: float = 1.5, b: float = 0.75) -> None:
         self.store = store
@@ -19,7 +22,7 @@ class BM25Retriever:
         if not query_terms:
             return []
 
-        chunks = self.store.search_chunks(filters, limit=1000)
+        chunks = self.store.search_chunks(filters, limit=DEFAULT_BM25_CHUNK_SCAN_LIMIT)
         if not chunks:
             return []
 

@@ -23,7 +23,7 @@ The first implementation phase imports official Data Dragon champion and item kn
 
 The central concept is a unified knowledge document layer implemented through the existing `document_chunks` table. Each imported knowledge source writes searchable, readable chunks with consistent metadata. The retriever searches those chunks through BM25 and vector similarity. The workflow passes the retrieved chunks to the model or local fallback.
 
-SQLite structured tables are not removed. They remain responsible for OP.GG snapshot persistence, refresh status, graph edges, aliases, and explicit tools. They are not allowed to short-circuit the normal answer path.
+SQLite structured tables are not removed. They remain responsible for OP.GG snapshot persistence, refresh status, aliases, and explicit tools. They are not allowed to short-circuit the normal answer path.
 
 The first-phase source types are:
 
@@ -140,7 +140,7 @@ Default search behavior:
 
 Explicit filters remain supported for MCP tools, TUI `/search`, tests, and future advanced commands. Query parsing can stay in the repository for older structured tools or explicit filtered search, but it must not be part of the default RAG answer path.
 
-Graph expansion can remain disabled in the default path until chunk text quality is strong enough. If retained, it should not depend on automatic query parsing.
+Graph expansion is not part of the default path; chunk quality, BM25, vector search, RRF, and optional reranking drive retrieval.
 
 ## Answer Workflow
 

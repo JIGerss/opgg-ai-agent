@@ -196,8 +196,9 @@ class RefreshPipeline:
     def _persist_opgg_snapshot(self, snapshot: ChampionSnapshot) -> int:
         snapshot = self.store.canonicalize_snapshot(snapshot)
         champion_label = self.store.champion_display_name(snapshot.champion)
+        aliases = self.store.champion_aliases(snapshot.champion)
         self.store.upsert_snapshot(snapshot)
-        chunks = self.vector_index.upsert_chunks_from_snapshot(snapshot, champion_label=champion_label)
+        chunks = self.vector_index.upsert_chunks_from_snapshot(snapshot, champion_label=champion_label, aliases=aliases)
         self.store.upsert_chunks(chunks)
         return len(chunks)
 

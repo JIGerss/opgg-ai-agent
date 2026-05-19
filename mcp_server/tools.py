@@ -12,6 +12,7 @@ from langchain_agent.models import build_langchain_chat_model, build_langchain_e
 from langchain_agent.tools import create_lol_langchain_tools
 from langchain_agent.workflow import LangChainLolWorkflow
 from retrieval.hybrid import HybridRetriever
+from retrieval.reranker import HttpReranker
 from storage.sqlite_store import SQLiteStore, snapshot_metadata
 from storage.vector_index import LocalVectorIndex
 
@@ -34,6 +35,11 @@ class LolTools:
             embeddings=build_langchain_embeddings(self.settings),
         )
         self.store.initialize()
+        reranker = HttpReranker(
+            base_url=self.settings.rag_rerank_base_url,
+            model=self.settings.rag_rerank_model,
+            timeout_seconds=self.settings.rag_rerank_timeout_seconds,
+        )
         self.retriever = HybridRetriever(
             self.store,
             self.vector_index,
@@ -42,6 +48,8 @@ class LolTools:
             rrf_k=self.settings.rag_rrf_k,
             bm25_weight=self.settings.rag_bm25_weight,
             vector_weight=self.settings.rag_vector_weight,
+            reranker=reranker,
+            rerank_top_n=self.settings.rag_rerank_top_n,
         )
         self.langchain_tools = create_lol_langchain_tools(
             store=self.store,
@@ -117,7 +125,13 @@ class LolTools:
         generated_chunks = []
         for snapshot in snapshots:
             snapshot_model = _snapshot_from_dict(snapshot)
-            generated_chunks.extend(build_chunks_for_snapshot(snapshot_model, champion_label=self.store.champion_display_name(snapshot_model.champion)))
+            generated_chunks.extend(
+                build_chunks_for_snapshot(
+                    snapshot_model,
+                    champion_label=self.store.champion_display_name(snapshot_model.champion),
+                    aliases=self.store.champion_aliases(snapshot_model.champion),
+                )
+            )
         if not generated_chunks:
             return []
 

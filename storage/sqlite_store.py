@@ -31,6 +31,7 @@ class SQLiteStore:
                 """
                 PRAGMA journal_mode=WAL;
                 DROP TABLE IF EXISTS champions;
+                DROP TABLE IF EXISTS graph_edges;
                 CREATE TABLE IF NOT EXISTS champion_snapshots (
                     patch TEXT NOT NULL,
                     champion_id TEXT,
@@ -51,17 +52,6 @@ class SQLiteStore:
                     id TEXT PRIMARY KEY,
                     text TEXT NOT NULL,
                     metadata_json TEXT NOT NULL
-                );
-                CREATE TABLE IF NOT EXISTS graph_edges (
-                    source_type TEXT NOT NULL,
-                    source_id TEXT NOT NULL,
-                    relation TEXT NOT NULL,
-                    target_type TEXT NOT NULL,
-                    target_id TEXT NOT NULL,
-                    patch TEXT NOT NULL,
-                    role TEXT,
-                    weight REAL NOT NULL DEFAULT 1.0,
-                    PRIMARY KEY (source_type, source_id, relation, target_type, target_id, patch, role)
                 );
                 CREATE TABLE IF NOT EXISTS refresh_attempts (
                     source TEXT NOT NULL,
@@ -159,6 +149,10 @@ class SQLiteStore:
         champion_id = self.canonical_champion_id(champion_id)
         return self._official_champion_display_name(champion_id) or self.champion_alias_resolver().display_name(champion_id)
 
+    def champion_aliases(self, champion_id: str) -> list[str]:
+        canonical_id = self.canonical_champion_id(champion_id)
+        return [alias.alias for alias in self.list_entity_aliases("champion") if alias.canonical_id == canonical_id]
+
     def canonical_champion_id(self, value: str) -> str:
         resolved = self.champion_alias_resolver().resolve(value) or value
         normalized = _normalize_entity_key(resolved)
@@ -251,7 +245,6 @@ class SQLiteStore:
                     json.dumps([matchup.to_dict() for matchup in snapshot.matchups]),
                 ),
             )
-            self._upsert_edges(conn, snapshot)
 
     def upsert_chunks(self, chunks: list[DocumentChunk]) -> None:
         with self.connect() as conn:
@@ -429,24 +422,6 @@ class SQLiteStore:
             summary[attempt["status"]] = summary.get(attempt["status"], 0) + 1
         return {"summary": summary, "attempts": attempts}
 
-    def graph_neighbors(self, source_type: str, source_id: str, relation: str | None = None, limit: int = 10) -> list[dict[str, Any]]:
-        clauses = ["source_type = ?", "lower(source_id) = lower(?)"]
-        args: list[Any] = [source_type, source_id]
-        if relation:
-            clauses.append("relation = ?")
-            args.append(relation)
-        with self.connect() as conn:
-            rows = conn.execute(
-                f"""
-                SELECT * FROM graph_edges
-                WHERE {' AND '.join(clauses)}
-                ORDER BY weight DESC
-                LIMIT ?
-                """,
-                [*args, limit],
-            ).fetchall()
-        return [dict(row) for row in rows]
-
     def list_top_champions(self, role: str | None = None, patch: str | None = None, limit: int = 10) -> list[dict[str, Any]]:
         clauses: list[str] = ["stats_json IS NOT NULL"]
         args: list[Any] = []
@@ -467,27 +442,6 @@ class SQLiteStore:
                 [*args, limit],
             ).fetchall()
         return [self._snapshot_row_to_dict(row) for row in rows]
-
-    def _upsert_edges(self, conn: sqlite3.Connection, snapshot: ChampionSnapshot) -> None:
-        edges: list[tuple[Any, ...]] = []
-        for build in snapshot.builds:
-            for item in build.items:
-                edges.append(("champion", snapshot.champion, "build", "item", item, snapshot.patch, snapshot.role, build.pick_rate))
-        for rune in snapshot.runes:
-            edges.append(("champion", snapshot.champion, "rune", "rune", rune.keystone, snapshot.patch, snapshot.role, rune.pick_rate))
-        for matchup in snapshot.matchups:
-            relation = "counters" if matchup.win_rate < 0.5 else "beats"
-            weight = abs(matchup.win_rate - 0.5)
-            edges.append(("champion", snapshot.champion, relation, "champion", matchup.opponent_id or matchup.opponent, snapshot.patch, snapshot.role, weight))
-        conn.executemany(
-            """
-            INSERT INTO graph_edges (source_type, source_id, relation, target_type, target_id, patch, role, weight)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-            ON CONFLICT(source_type, source_id, relation, target_type, target_id, patch, role)
-            DO UPDATE SET weight=excluded.weight
-            """,
-            edges,
-        )
 
     def _snapshot_row_to_dict(self, row: sqlite3.Row) -> dict[str, Any]:
         keys = row.keys()
